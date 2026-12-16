@@ -1,0 +1,12 @@
+config_version=5
+
+[application]
+config/name="1000 Clavos"
+run/main_scene="res://main.tscn"
+
+[display]
+window/handheld/orientation=1
+window/stretch/mode="canvas_items"
+
+[rendering]
+renderer/rendering_method="mobile"
