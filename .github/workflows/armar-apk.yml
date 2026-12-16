@@ -52,21 +52,51 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.ref_name }}
-      - name: Preparar plantillas y keystore de debug
+      - name: Preparar plantillas, Java, Android SDK y keystore
         run: |
           mkdir -p ~/.local/share/godot/export_templates ~/.config/godot build
           mv /root/.local/share/godot/export_templates/4.3.stable ~/.local/share/godot/export_templates/4.3.stable || true
+
+          # Buscar un JDK real (con javac)
+          JAVA_DIR=""
+          for d in "$JAVA_HOME" /usr/lib/jvm/*; do
+            if [ -n "$d" ] && [ -x "$d/bin/javac" ]; then JAVA_DIR="$d"; break; fi
+          done
+          if [ -z "$JAVA_DIR" ]; then
+            JAVA_DIR="$(dirname "$(dirname "$(readlink -f "$(which javac)")")")"
+          fi
+
+          # Buscar el Android SDK
+          SDK_DIR=""
+          for d in "$ANDROID_HOME" "$ANDROID_SDK_ROOT" /usr/lib/android-sdk /root/android-sdk /opt/android-sdk /usr/local/lib/android/sdk; do
+            if [ -n "$d" ] && [ -d "$d/build-tools" ]; then SDK_DIR="$d"; break; fi
+          done
+
+          echo "JAVA_DIR=$JAVA_DIR"
+          echo "SDK_DIR=$SDK_DIR"
+          ls /usr/lib/jvm || true
+          ls "$SDK_DIR" || true
+          ls "$SDK_DIR/build-tools" || true
+
           keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android \
             -keystore debug.keystore -storepass android \
             -dname "CN=Android Debug,O=Android,C=US" -validity 9999 -deststoretype pkcs12
-          cat > ~/.config/godot/editor_settings-4.tres <<EOT
+
+          # Godot 4.3 puede leer uno u otro nombre: escribimos los dos
+          for f in editor_settings-4.tres editor_settings-4.3.tres; do
+            cat > ~/.config/godot/$f <<EOT
           [gd_resource type="EditorSettings" format=3]
           [resource]
-          export/android/android_sdk_path = "${ANDROID_HOME:-/usr/lib/android-sdk}"
+          export/android/java_sdk_path = "$JAVA_DIR"
+          export/android/android_sdk_path = "$SDK_DIR"
           export/android/debug_keystore = "$GITHUB_WORKSPACE/debug.keystore"
           export/android/debug_keystore_user = "androiddebugkey"
           export/android/debug_keystore_pass = "android"
           EOT
+          done
+          ls -la ~/.config/godot
+          echo "JAVA_HOME=$JAVA_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
       - name: Importar y exportar APK
         run: |
           godot --headless --import || true
