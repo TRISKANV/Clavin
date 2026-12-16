@@ -6,6 +6,7 @@ on:
   push:
     paths:
       - '*.zip'
+      - '.github/workflows/armar-apk.yml'
   workflow_dispatch:
 
 permissions:
@@ -71,6 +72,16 @@ jobs:
           for d in "$ANDROID_HOME" "$ANDROID_SDK_ROOT" /usr/lib/android-sdk /root/android-sdk /opt/android-sdk /usr/local/lib/android/sdk; do
             if [ -n "$d" ] && [ -d "$d/build-tools" ]; then SDK_DIR="$d"; break; fi
           done
+
+          # Godot 4.3 pide build-tools 34 y la imagen trae la 33: copiamos la más nueva
+          if [ -n "$SDK_DIR" ]; then
+            latest=$(ls "$SDK_DIR/build-tools" | sort -V | tail -n1)
+            for v in 34.0.0 35.0.0; do
+              if [ ! -d "$SDK_DIR/build-tools/$v" ]; then
+                cp -r "$SDK_DIR/build-tools/$latest" "$SDK_DIR/build-tools/$v"
+              fi
+            done
+          fi
 
           echo "JAVA_DIR=$JAVA_DIR"
           echo "SDK_DIR=$SDK_DIR"
