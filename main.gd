@@ -109,9 +109,12 @@ func _update_label() -> void:
 	label.text = "Clavos: %d / %d" % [done, TOTAL]
 
 func _unhandled_input(ev: InputEvent) -> void:
-	var tap := (ev is InputEventScreenTouch and ev.pressed) or (ev is InputEventMouseButton and ev.pressed)
-	if tap:
-		_swing()
+	if ev is InputEventScreenTouch:
+		if ev.pressed:
+			_swing()
+	elif ev is InputEventMouseButton:
+		if ev.pressed:
+			_swing()
 
 func _swing() -> void:
 	if swinging or done >= TOTAL:
