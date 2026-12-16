@@ -109,9 +109,35 @@ jobs:
           echo "JAVA_HOME=$JAVA_DIR" >> "$GITHUB_ENV"
           echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
       - name: Importar y exportar APK
+        shell: bash
         run: |
+          T=~/.local/share/godot/export_templates/4.3.stable
+          # Si faltan las plantillas de Android, buscarlas y copiarlas
+          if [ ! -f "$T/android_debug.apk" ]; then
+            echo "Faltan plantillas en $T, buscando..."
+            found=$(find / -xdev -name android_debug.apk 2>/dev/null | head -n1)
+            if [ -n "$found" ]; then
+              mkdir -p "$T"
+              cp -r "$(dirname "$found")"/. "$T"/
+              echo "Plantillas copiadas desde $(dirname "$found")"
+            fi
+          fi
+          echo "== DIAGNOSTICO: plantillas =="
+          ls "$T" | head -30 || true
+          echo "== DIAGNOSTICO: preset =="
+          cat export_presets.cfg
+          echo "== DIAGNOSTICO: ajustes del editor =="
+          cat ~/.config/godot/editor_settings-4.3.tres
+          echo "== DIAGNOSTICO: build-tools =="
+          ls "$ANDROID_HOME/build-tools" || true
           godot --headless --import || true
-          godot --headless --export-debug "Android" build/clavos.apk
+          set +e
+          godot --headless --verbose --export-debug "Android" build/clavos.apk > export.log 2>&1
+          code=$?
+          echo "== RESUMEN del log de exportacion (codigo $code) =="
+          grep -iE "error|warn|template|android|sdk|java|keystore|apksigner|valid|missing" export.log | head -80
+          ls -la build || true
+          exit $code
       - uses: actions/upload-artifact@v4
         with:
           name: clavos-apk
