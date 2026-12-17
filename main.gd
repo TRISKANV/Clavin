@@ -22,6 +22,8 @@ const MM_N: int = 24
 const ROLLER_PATH: String = "res://assets/road_roller.glb"
 const ROLLER_SCALE: float = 1.6
 const ROLLER_YAW: float = -90.0
+const ROLLER_SPIN_SIGN: float = -1.0
+const ROLLER_DRUM_R: float = 0.15
 
 const TOOL_NAMES: Array = ["Martillo", "Mazo de madera", "Maza de hierro", "Martillo gigante", "Martillo de obra", "Martillo cósmico", "Martillo del infinito"]
 const TOOL_RADIUS: Array = [0.35, 0.6, 1.0, 1.6, 2.4, 3.5, 5.0]
@@ -992,12 +994,18 @@ func _spawn_machine() -> void:
 	add_child(node)
 	var body := Node3D.new()
 	node.add_child(body)
+	var drums: Array = []
 	if roller_scene != null:
 		var holder := Node3D.new()
 		holder.rotation_degrees = Vector3(0.0, ROLLER_YAW, 0.0)
 		holder.scale = Vector3.ONE * ROLLER_SCALE
 		body.add_child(holder)
-		holder.add_child(roller_scene.instantiate())
+		var inst: Node = roller_scene.instantiate()
+		holder.add_child(inst)
+		for nm in ["DrumFront", "DrumRear"]:
+			var dn: Node3D = inst.find_child(nm, true, false) as Node3D
+			if dn != null:
+				drums.append(dn)
 	else:
 		var body_mat := _mat(Color(0.95, 0.55, 0.15), 0.6, 0.3)
 		_add_box(body, Vector3(0.6, 0.4, 0.8), Vector3(0.0, 0.35, 0.0), body_mat)
@@ -1005,7 +1013,7 @@ func _spawn_machine() -> void:
 		_add_cyl(body, 0.12, 0.2, Vector3(0.3, 0.12, 0.25), _mat(Color(0.1, 0.1, 0.1), 0.9))
 	var n: int = machines.size()
 	node.position = Vector3(-2.4 + 1.6 * float(n % 4), 0.0, 6.5 + 1.5 * float(n / 4))
-	machines.append({"node": node, "arm": body, "target": Vector3.ZERO, "has": false, "t": 0.0, "retarget": randf() * 0.5})
+	machines.append({"node": node, "arm": body, "drums": drums, "target": Vector3.ZERO, "has": false, "t": 0.0, "retarget": randf() * 0.5})
 
 func _machine_speed() -> float:
 	return pow(1.25, float(int(data["motor"])))
@@ -1056,11 +1064,18 @@ func _update_machines(delta: float) -> void:
 			node.rotation.y = atan2(to.x, to.z)
 			arm.rotation = Vector3.ZERO
 			arm.position.y = absf(sin(t_global * 14.0)) * 0.012
+			var wspin: float = ROLLER_SPIN_SIGN * (2.2 * spd / (ROLLER_DRUM_R * ROLLER_SCALE)) * delta
+			for d in m["drums"]:
+				var dn: Node3D = d
+				dn.rotation.z += wspin
 		else:
 			m["t"] = float(m["t"]) + delta
 			var period: float = 0.9 / spd
 			arm.rotation.z = sin(t_global * 40.0) * 0.025
 			arm.position.y = absf(sin(t_global * 30.0)) * 0.02
+			for d2 in m["drums"]:
+				var dn2: Node3D = d2
+				dn2.rotation.z += ROLLER_SPIN_SIGN * 2.5 * delta
 			if float(m["t"]) >= period:
 				m["t"] = 0.0
 				m["has"] = false
