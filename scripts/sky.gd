@@ -69,4 +69,4 @@ func update(delta: float, golden: bool) -> void:
 	sky_mat.ground_bottom_color = Color(0.05, 0.07, 0.05).lerp(Color(0.4, 0.5, 0.4), day)
 	env.ambient_light_energy = lerpf(0.18, 0.9, day) * (1.0 - 0.3 * rain)
 	env.fog_light_color = hor
-	env.fog_density = lerpf(0.006, 0.014, rain) + 0.003 * night
+	env.fog_density = lerpf(0.0035, 0.011, rain) + 0.003 * night

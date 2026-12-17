@@ -24,6 +24,16 @@ const ROLLER_SCALE: float = 1.6
 const ROLLER_YAW: float = -90.0
 const ROLLER_SPIN_SIGN: float = -1.0
 const ROLLER_DRUM_R: float = 0.15
+const TEX_DIR: String = "res://assets/tex/"
+const PINE_W: float = 2.92
+const PINE_H: float = 5.0
+const BUSH_W: float = 1.12
+const BUSH_H: float = 1.2
+const GRASS_W: float = 0.44
+const GRASS_H: float = 0.45
+const FLOWER_W: float = 0.19
+const FLOWER_H: float = 0.7
+const MOUNTAIN_SHADER: String = "shader_type spatial;\nrender_mode cull_disabled;\nuniform sampler2D rock_tex : source_color, filter_linear_mipmap, repeat_enable;\nuniform float tile = 0.04;\nuniform float snow_line = 70.0;\nvarying vec3 wpos;\nvarying vec3 wnrm;\nvoid vertex() {\n\twpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;\n\twnrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);\n}\nvoid fragment() {\n\tvec3 w = abs(wnrm);\n\tw = w / (w.x + w.y + w.z);\n\tvec3 cx = texture(rock_tex, wpos.zy * tile).rgb;\n\tvec3 cy = texture(rock_tex, wpos.xz * tile).rgb;\n\tvec3 cz = texture(rock_tex, wpos.xy * tile).rgb;\n\tvec3 col = (cx * w.x + cy * w.y + cz * w.z) * 1.6;\n\tfloat low = 1.0 - smoothstep(4.0, 45.0, wpos.y);\n\tvec3 grass = vec3(0.2, 0.4, 0.14) * (0.6 + col.g);\n\tcol = mix(col, grass, low * smoothstep(0.5, 0.85, wnrm.y));\n\tfloat snow = smoothstep(snow_line, snow_line + 30.0, wpos.y + (wnrm.y - 0.6) * 25.0);\n\tcol = mix(col, vec3(0.9, 0.94, 1.0), snow);\n\tALBEDO = col;\n\tROUGHNESS = 0.92;\n}\n"
 
 const TOOL_NAMES: Array = ["Martillo", "Mazo de madera", "Maza de hierro", "Martillo gigante", "Martillo de obra", "Martillo cósmico", "Martillo del infinito"]
 const TOOL_RADIUS: Array = [0.35, 0.6, 1.0, 1.6, 2.4, 3.5, 5.0]
@@ -86,6 +96,7 @@ var grid: Dictionary = {}
 # máquinas, decoraciones, jefe
 var machines: Array = []
 var roller_scene: PackedScene = null
+var nature_extra: Array = []
 var deco_built: Array = [false, false, false, false, false]
 var deco_lights: Array = []
 var colossus_node: Node3D
@@ -363,18 +374,22 @@ func _build_world() -> void:
 	# suelo
 	var ground := MeshInstance3D.new()
 	var pm := PlaneMesh.new()
-	pm.size = Vector2(300.0, 300.0)
+	pm.size = Vector2(900.0, 900.0)
 	ground.mesh = pm
 	var gm := _mat(Color(1, 1, 1), 1.0)
 	gm.albedo_texture = _make_ground_texture()
-	gm.uv1_scale = Vector3(100.0, 100.0, 1.0)
+	gm.uv1_scale = Vector3(300.0, 300.0, 1.0)
 	ground.material_override = gm
 	add_child(ground)
 
 	_build_house()
-	_build_trees()
+	if _load_tex("pine.png") != null:
+		_build_pines()
+	else:
+		_build_trees()
 	_build_scenery()
 	_build_vitrina()
+	_build_nature()
 
 	# anillo de puntería
 	ring = MeshInstance3D.new()
@@ -487,19 +502,20 @@ func _scatter_multimesh(mesh: Mesh, count: int, seed_v: int, r_min: float, r_max
 	return mi
 
 func _build_scenery() -> void:
-	var tuft := CylinderMesh.new()
-	tuft.top_radius = 0.0
-	tuft.bottom_radius = 0.05
-	tuft.height = 0.35
-	tuft.radial_segments = 4
-	tuft.rings = 1
-	grass_mi = _scatter_multimesh(tuft, 2500, 11, 5.0, 50.0, 0.17, 0.7, 1.4, [Color(0.25, 0.6, 0.2), Color(0.3, 0.7, 0.25), Color(0.2, 0.5, 0.18)])
-	var flower := SphereMesh.new()
-	flower.radius = 0.07
-	flower.height = 0.14
-	flower.radial_segments = 6
-	flower.rings = 3
-	flowers_mi = _scatter_multimesh(flower, 500, 13, 5.0, 50.0, 1.8, 0.8, 1.3, [Color(1.0, 0.9, 0.2), Color(1.0, 0.4, 0.5), Color(0.9, 0.9, 1.0), Color(0.7, 0.4, 1.0)])
+	if _load_tex("grass.png") == null:
+		var tuft := CylinderMesh.new()
+		tuft.top_radius = 0.0
+		tuft.bottom_radius = 0.05
+		tuft.height = 0.35
+		tuft.radial_segments = 4
+		tuft.rings = 1
+		grass_mi = _scatter_multimesh(tuft, 2500, 11, 5.0, 50.0, 0.17, 0.7, 1.4, [Color(0.25, 0.6, 0.2), Color(0.3, 0.7, 0.25), Color(0.2, 0.5, 0.18)])
+		var flower := SphereMesh.new()
+		flower.radius = 0.07
+		flower.height = 0.14
+		flower.radial_segments = 6
+		flower.rings = 3
+		flowers_mi = _scatter_multimesh(flower, 500, 13, 5.0, 50.0, 1.8, 0.8, 1.3, [Color(1.0, 0.9, 0.2), Color(1.0, 0.4, 0.5), Color(0.9, 0.9, 1.0), Color(0.7, 0.4, 1.0)])
 
 	# nubes
 	clouds_root = Node3D.new()
@@ -524,6 +540,202 @@ func _build_scenery() -> void:
 		cl.scale = Vector3(rng.randf_range(10.0, 22.0), rng.randf_range(2.0, 4.0), rng.randf_range(6.0, 12.0))
 		cl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		clouds_root.add_child(cl)
+
+func _load_tex(file_name: String) -> Texture2D:
+	var path: String = TEX_DIR + file_name
+	if ResourceLoader.exists(path):
+		var r: Resource = load(path)
+		if r is Texture2D:
+			return r
+	return null
+
+func _make_cards_mesh(w: float, h: float, planes: int) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	for k in planes:
+		var q := QuadMesh.new()
+		q.size = Vector2(w, h)
+		var ang: float = PI * float(k) / float(planes)
+		st.append_from(q, 0, Transform3D(Basis(Vector3.UP, ang), Vector3(0.0, h * 0.5, 0.0)))
+	var mesh: ArrayMesh = st.commit()
+	return mesh
+
+func _card_material(tex: Texture2D) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = tex
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	m.alpha_scissor_threshold = 0.5
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.vertex_color_use_as_albedo = true
+	m.roughness = 0.95
+	return m
+
+func _scatter_cards(mesh: Mesh, tex: Texture2D, count: int, seed_v: int, r_min: float, r_max: float, s_min: float, s_max: float, palette: Array) -> MultiMeshInstance3D:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_v
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = mesh
+	mm.instance_count = count
+	for i in count:
+		var a: float = rng.randf() * TAU
+		var r: float = sqrt(lerpf(r_min * r_min, r_max * r_max, rng.randf()))
+		var sc: float = rng.randf_range(s_min, s_max)
+		var b := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc, sc))
+		mm.set_instance_transform(i, Transform3D(b, Vector3(cos(a) * r, 0.0, sin(a) * r)))
+		var col: Color = palette[rng.randi() % palette.size()]
+		mm.set_instance_color(i, col)
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = mm
+	mi.material_override = _card_material(tex)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	return mi
+
+func _build_pines() -> void:
+	var tex: Texture2D = _load_tex("pine.png")
+	var mesh: ArrayMesh = _make_cards_mesh(PINE_W, PINE_H, 3)
+	_scatter_cards(mesh, tex, 130, 99, 62.0, 128.0, 0.9, 1.9, [Color(1.0, 1.0, 1.0), Color(0.85, 0.95, 0.85), Color(0.7, 0.85, 0.7), Color(0.9, 1.0, 0.8)])
+
+func _build_nature() -> void:
+	var rock_tex: Texture2D = _load_tex("rock.png")
+	if rock_tex != null:
+		_build_mountains(rock_tex)
+		_build_rocks(rock_tex)
+	var gt: Texture2D = _load_tex("grass.png")
+	if gt != null:
+		var gmesh: ArrayMesh = _make_cards_mesh(GRASS_W, GRASS_H, 2)
+		var greens: Array = [Color(1.0, 1.0, 1.0), Color(0.85, 1.0, 0.8), Color(1.0, 1.0, 0.8), Color(0.8, 0.9, 0.8)]
+		grass_mi = _scatter_cards(gmesh, gt, 1800, 11, 5.0, 50.0, 0.6, 1.0, greens)
+		nature_extra.append(_scatter_cards(gmesh, gt, 2600, 12, 52.0, 125.0, 1.4, 2.6, greens))
+	var ft: Texture2D = _load_tex("flower.png")
+	if ft != null:
+		var fmesh: ArrayMesh = _make_cards_mesh(FLOWER_W, FLOWER_H, 2)
+		var tints: Array = [Color(1.0, 1.0, 1.0), Color(1.0, 0.85, 0.95), Color(0.9, 0.95, 1.0), Color(1.0, 1.0, 0.9)]
+		flowers_mi = _scatter_cards(fmesh, ft, 450, 13, 6.0, 50.0, 0.8, 1.2, tints)
+		nature_extra.append(_scatter_cards(fmesh, ft, 600, 14, 52.0, 120.0, 1.2, 2.2, tints))
+	var bt: Texture2D = _load_tex("bush.png")
+	if bt != null:
+		var bmesh: ArrayMesh = _make_cards_mesh(BUSH_W, BUSH_H, 2)
+		var bush_cols: Array = [Color(1.0, 1.0, 1.0), Color(0.8, 0.95, 0.75), Color(0.9, 0.9, 0.7)]
+		nature_extra.append(_scatter_cards(bmesh, bt, 170, 17, 58.0, 122.0, 1.0, 2.0, bush_cols))
+
+func _add_tri(st: SurfaceTool, p0: Vector3, p1: Vector3, p2: Vector3) -> void:
+	var c: Vector3 = (p1 - p0).cross(p2 - p0)
+	var q1: Vector3 = p1
+	var q2: Vector3 = p2
+	if c.y > 0.0:
+		q1 = p2
+		q2 = p1
+		c = -c
+	var nrm: Vector3 = (-c).normalized()
+	st.set_normal(nrm)
+	st.add_vertex(p0)
+	st.set_normal(nrm)
+	st.add_vertex(q1)
+	st.set_normal(nrm)
+	st.add_vertex(q2)
+
+func _build_mountains(tex: Texture2D) -> void:
+	var n_ang: int = 160
+	var n_rad: int = 26
+	var r0: float = 140.0
+	var r1: float = 360.0
+	var noise := FastNoiseLite.new()
+	noise.seed = 5
+	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	noise.frequency = 0.011
+	noise.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	noise.fractal_octaves = 4
+	var rows: Array = []
+	for j in n_rad + 1:
+		var row := PackedVector3Array()
+		var t: float = float(j) / float(n_rad)
+		var r: float = lerpf(r0, r1, t)
+		var env: float = smoothstep(0.0, 0.8, t)
+		for i in n_ang + 1:
+			var ang: float = TAU * float(i) / float(n_ang)
+			var x: float = cos(ang) * r
+			var z: float = sin(ang) * r
+			var nv: float = clampf(noise.get_noise_2d(x, z) * 0.5 + 0.5, 0.0, 1.0)
+			row.append(Vector3(x, pow(nv, 1.5) * 190.0 * env, z))
+		rows.append(row)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for j in n_rad:
+		var ra: PackedVector3Array = rows[j]
+		var rb: PackedVector3Array = rows[j + 1]
+		for i in n_ang:
+			var a: Vector3 = ra[i]
+			var b: Vector3 = ra[i + 1]
+			var c: Vector3 = rb[i]
+			var d: Vector3 = rb[i + 1]
+			_add_tri(st, a, c, b)
+			_add_tri(st, b, c, d)
+	var mesh: ArrayMesh = st.commit()
+	var sh := Shader.new()
+	sh.code = MOUNTAIN_SHADER
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	sm.set_shader_parameter("rock_tex", tex)
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = sm
+	mi.position = Vector3(0.0, -0.3, 0.0)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+
+func _make_rock_mesh(seed_v: int) -> ArrayMesh:
+	var sph := SphereMesh.new()
+	sph.radius = 1.0
+	sph.height = 2.0
+	sph.radial_segments = 12
+	sph.rings = 7
+	var arrays: Array = sph.surface_get_arrays(0)
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var idxs: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	var noise := FastNoiseLite.new()
+	noise.seed = seed_v
+	noise.frequency = 1.4
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for k in idxs:
+		var v: Vector3 = verts[k]
+		var n: float = noise.get_noise_3dv(v * 2.0)
+		var dv: Vector3 = v * (1.0 + 0.38 * n)
+		dv.y *= 0.75
+		st.add_vertex(dv)
+	st.generate_normals()
+	var mesh: ArrayMesh = st.commit()
+	return mesh
+
+func _build_rocks(tex: Texture2D) -> void:
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = tex
+	m.uv1_triplanar = true
+	m.uv1_world_triplanar = true
+	m.uv1_scale = Vector3(0.3, 0.3, 0.3)
+	m.roughness = 0.95
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 41
+	for v in 3:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = _make_rock_mesh(31 + v)
+		var count: int = 45
+		mm.instance_count = count
+		for i in count:
+			var a: float = rng.randf() * TAU
+			var r: float = rng.randf_range(92.0, 138.0)
+			var sc: float = rng.randf_range(1.5, 5.5)
+			var b := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc * rng.randf_range(0.7, 1.1), sc))
+			mm.set_instance_transform(i, Transform3D(b, Vector3(cos(a) * r, -0.15 * sc, sin(a) * r)))
+		var mi := MultiMeshInstance3D.new()
+		mi.multimesh = mm
+		mi.material_override = m
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mi)
+		nature_extra.append(mi)
 
 func _build_vitrina() -> void:
 	var root := Node3D.new()
@@ -604,7 +816,7 @@ func _build_player() -> void:
 	cam = Camera3D.new()
 	cam.fov = BASE_FOV
 	cam.near = 0.05
-	cam.far = 300.0
+	cam.far = 900.0
 	cam.position = Vector3(0.0, EYE_H, 0.0)
 	player.add_child(cam)
 	cam.make_current()
@@ -698,8 +910,13 @@ func _apply_quality() -> void:
 	var q: int = int(data["quality"])
 	var high: bool = q == 1
 	sun.shadow_enabled = high
-	grass_mi.visible = high
-	flowers_mi.visible = high
+	if grass_mi != null:
+		grass_mi.visible = high
+	if flowers_mi != null:
+		flowers_mi.visible = high
+	for nd in nature_extra:
+		var n3: Node3D = nd
+		n3.visible = high
 	if high:
 		get_viewport().msaa_3d = Viewport.MSAA_2X
 	else:
