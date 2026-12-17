@@ -1,7 +1,7 @@
 config_version=5
 
 [application]
-config/name="1000 Clavos"
+config/name="Campo de Clavos"
 run/main_scene="res://main.tscn"
 config/features=PackedStringArray("4.3", "Mobile")
 
@@ -12,6 +12,10 @@ window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 window/handheld/orientation=0
 
+[input_devices]
+pointing/emulate_touch_from_mouse=true
+
 [rendering]
 renderer/rendering_method="mobile"
 anti_aliasing/quality/msaa_3d=1
+textures/vram_compression/import_etc2_astc=true

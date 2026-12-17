@@ -1,43 +1,46 @@
 extends CanvasLayer
-# Interfaz del juego, construida por código.
+# Interfaz táctil: joystick, botón de golpe, tienda y estado.
 
 signal start_pressed
-signal buy_power
-signal buy_speed
+signal shop_pressed
+signal shop_closed
+signal shop_buy(id: String)
 signal toggle_sound
 signal toggle_vibrate
-signal continue_endless
-signal restart_all
 
-const BAR_W: float = 500.0
+const HIT_R: float = 95.0
 
-var counter: Label
-var total_bar: ProgressBar
-var coins_label: Label
-var streak_label: Label
-var nail_label: Label
+var credits_label: Label
+var rate_label: Label
+var field_label: Label
+var field_bar: ProgressBar
+var boost_label: Label
 var flash_label: Label
-var bar: Control
-var marker: ColorRect
-var btn_power: Button
-var btn_speed: Button
-var btn_sound: Button
-var btn_vibrate: Button
+var shop_btn: Button
+var joy_base: Panel
+var joy_stick: Panel
+var hit_btn: Panel
+var crosshair: ColorRect
 var menu: Control
 var menu_info: Label
-var win_panel: Control
-var win_info: Label
-var play_ui: Array[Control] = []
+var shop: Control
+var shop_list: VBoxContainer
+var shop_info: Label
+var btn_sound: Button
+var btn_vibrate: Button
 var _flash_tween: Tween
+var _joy_active: bool = false
+var _joy_origin: Vector2 = Vector2.ZERO
+var _joy_pos: Vector2 = Vector2.ZERO
+var _hit_down: bool = false
 
 func _ready() -> void:
 	layer = 10
 	_build_vignette()
-	_build_top()
-	_build_bottom()
+	_build_status()
+	_build_touch()
 	_build_menu()
-	_build_win()
-	set_playing(false)
+	_build_shop()
 
 func _place(c: Control, preset: Control.LayoutPreset, l: float, t: float, r: float, b: float) -> void:
 	c.set_anchors_preset(preset)
@@ -62,10 +65,22 @@ func _button(text: String, font_size: int) -> Button:
 	b.add_theme_font_size_override("font_size", font_size)
 	return b
 
+func _circle(diameter: float, color: Color) -> Panel:
+	var p := Panel.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = color
+	sb.set_corner_radius_all(int(diameter / 2.0))
+	sb.border_color = Color(1, 1, 1, 0.55)
+	sb.set_border_width_all(4)
+	p.add_theme_stylebox_override("panel", sb)
+	p.size = Vector2(diameter, diameter)
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return p
+
 func _build_vignette() -> void:
 	var v := ColorRect.new()
 	var sh := Shader.new()
-	sh.code = "shader_type canvas_item;\nvoid fragment() {\n\tvec2 uv = UV - 0.5;\n\tfloat v = smoothstep(0.35, 0.95, length(uv * vec2(1.2, 1.0)));\n\tCOLOR = vec4(0.0, 0.0, 0.0, v * 0.55);\n}\n"
+	sh.code = "shader_type canvas_item;\nvoid fragment() {\n\tvec2 uv = UV - 0.5;\n\tfloat v = smoothstep(0.4, 1.0, length(uv * vec2(1.2, 1.0)));\n\tCOLOR = vec4(0.0, 0.0, 0.0, v * 0.35);\n}\n"
 	var m := ShaderMaterial.new()
 	m.shader = sh
 	v.material = m
@@ -73,97 +88,61 @@ func _build_vignette() -> void:
 	_place(v, Control.PRESET_FULL_RECT, 0, 0, 0, 0)
 	add_child(v)
 
-func _build_top() -> void:
-	counter = _label("Clavos 0 / 1000", 40)
-	counter.position = Vector2(24, 14)
-	add_child(counter)
+func _build_status() -> void:
+	credits_label = _label("Créditos: 0", 44, Color(1.0, 0.85, 0.3))
+	credits_label.position = Vector2(24, 12)
+	add_child(credits_label)
+	rate_label = _label("", 26, Color(0.8, 1.0, 0.8))
+	rate_label.position = Vector2(24, 66)
+	add_child(rate_label)
+	field_label = _label("Campo 1: 0%", 26)
+	field_label.position = Vector2(24, 100)
+	add_child(field_label)
+	field_bar = ProgressBar.new()
+	field_bar.max_value = 100.0
+	field_bar.show_percentage = false
+	field_bar.position = Vector2(24, 138)
+	field_bar.size = Vector2(300, 14)
+	field_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(field_bar)
+	boost_label = _label("", 24, Color(0.7, 0.9, 1.0))
+	boost_label.position = Vector2(24, 158)
+	add_child(boost_label)
 
-	total_bar = ProgressBar.new()
-	total_bar.max_value = 1000.0
-	total_bar.show_percentage = false
-	total_bar.position = Vector2(24, 68)
-	total_bar.size = Vector2(360, 16)
-	total_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(total_bar)
+	shop_btn = _button("TIENDA", 30)
+	_place(shop_btn, Control.PRESET_TOP_RIGHT, -210, 16, -20, 80)
+	shop_btn.pressed.connect(func(): shop_pressed.emit())
+	add_child(shop_btn)
 
-	coins_label = _label("Monedas: 0", 34, Color(1.0, 0.85, 0.3))
-	_place(coins_label, Control.PRESET_TOP_RIGHT, -340, 14, -24, 58)
-	coins_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	add_child(coins_label)
+	crosshair = ColorRect.new()
+	crosshair.color = Color(1, 1, 1, 0.8)
+	crosshair.size = Vector2(6, 6)
+	crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(crosshair)
 
-	nail_label = _label("", 30)
-	_place(nail_label, Control.PRESET_CENTER_TOP, -250, 14, 250, 54)
-	nail_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	add_child(nail_label)
-
-	streak_label = _label("", 34, Color(1.0, 0.6, 0.2))
-	_place(streak_label, Control.PRESET_CENTER_TOP, -250, 56, 250, 100)
-	streak_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	add_child(streak_label)
-
-	btn_sound = _button("Sonido: SI", 22)
-	_place(btn_sound, Control.PRESET_TOP_RIGHT, -210, 70, -24, 116)
-	btn_sound.pressed.connect(func(): toggle_sound.emit())
-	add_child(btn_sound)
-
-	btn_vibrate = _button("Vibración: SI", 22)
-	_place(btn_vibrate, Control.PRESET_TOP_RIGHT, -210, 124, -24, 170)
-	btn_vibrate.pressed.connect(func(): toggle_vibrate.emit())
-	add_child(btn_vibrate)
-
-func _build_bottom() -> void:
-	bar = Control.new()
-	_place(bar, Control.PRESET_CENTER_BOTTOM, -250, -74, 250, -36)
-	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(bar)
-	var bg := ColorRect.new()
-	bg.color = Color(0, 0, 0, 0.6)
-	bg.position = Vector2(0, 0)
-	bg.size = Vector2(BAR_W, 38)
-	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bar.add_child(bg)
-	var good := ColorRect.new()
-	good.color = Color(0.9, 0.75, 0.2, 0.55)
-	good.position = Vector2(BAR_W * 0.2, 4)
-	good.size = Vector2(BAR_W * 0.6, 30)
-	good.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bar.add_child(good)
-	var perfect := ColorRect.new()
-	perfect.color = Color(0.2, 0.9, 0.3, 0.85)
-	perfect.position = Vector2(BAR_W * 0.4, 4)
-	perfect.size = Vector2(BAR_W * 0.2, 30)
-	perfect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bar.add_child(perfect)
-	marker = ColorRect.new()
-	marker.color = Color(1, 1, 1, 1)
-	marker.position = Vector2(BAR_W * 0.5 - 4.0, -3)
-	marker.size = Vector2(8, 44)
-	marker.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bar.add_child(marker)
-	play_ui.append(bar)
-
-	btn_power = _button("Martillo", 22)
-	_place(btn_power, Control.PRESET_BOTTOM_LEFT, 24, -136, 360, -80)
-	btn_power.pressed.connect(func(): buy_power.emit())
-	add_child(btn_power)
-	play_ui.append(btn_power)
-
-	btn_speed = _button("Brazo", 22)
-	_place(btn_speed, Control.PRESET_BOTTOM_LEFT, 24, -70, 360, -14)
-	btn_speed.pressed.connect(func(): buy_speed.emit())
-	add_child(btn_speed)
-	play_ui.append(btn_speed)
-
-	flash_label = _label("", 56)
-	_place(flash_label, Control.PRESET_CENTER, -400, -230, 400, -150)
+	flash_label = _label("", 52)
+	_place(flash_label, Control.PRESET_CENTER_TOP, -500, 200, 500, 280)
 	flash_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	flash_label.pivot_offset = Vector2(400, 40)
+	flash_label.pivot_offset = Vector2(500, 40)
 	flash_label.modulate.a = 0.0
 	add_child(flash_label)
 
+func _build_touch() -> void:
+	joy_base = _circle(JOY_R_DIAM, Color(0, 0, 0, 0.25))
+	add_child(joy_base)
+	joy_stick = _circle(80.0, Color(1, 1, 1, 0.35))
+	add_child(joy_stick)
+	hit_btn = _circle(HIT_R * 2.0, Color(0.9, 0.35, 0.15, 0.55))
+	var l := _label("GOLPE", 34)
+	l.position = Vector2(34, 74)
+	hit_btn.add_child(l)
+	add_child(hit_btn)
+
+const JOY_R_DIAM: float = 190.0
+
 func _overlay_bg() -> ColorRect:
 	var bg := ColorRect.new()
-	bg.color = Color(0, 0, 0, 0.7)
+	bg.color = Color(0, 0, 0, 0.72)
 	_place(bg, Control.PRESET_FULL_RECT, 0, 0, 0, 0)
 	bg.mouse_filter = Control.MOUSE_FILTER_STOP
 	return bg
@@ -174,11 +153,11 @@ func _build_menu() -> void:
 	menu.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	menu.add_child(_overlay_bg())
 	var vb := VBoxContainer.new()
-	_place(vb, Control.PRESET_CENTER, -400, -220, 400, 220)
+	_place(vb, Control.PRESET_CENTER, -450, -240, 450, 240)
 	vb.alignment = BoxContainer.ALIGNMENT_CENTER
-	vb.add_theme_constant_override("separation", 20)
+	vb.add_theme_constant_override("separation", 22)
 	menu.add_child(vb)
-	var title := _label("1000 CLAVOS", 88, Color(1.0, 0.8, 0.3))
+	var title := _label("CAMPO DE CLAVOS", 84, Color(1.0, 0.8, 0.3))
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vb.add_child(title)
 	menu_info = _label("", 28)
@@ -191,64 +170,101 @@ func _build_menu() -> void:
 	vb.add_child(play)
 	add_child(menu)
 
-func _build_win() -> void:
-	win_panel = Control.new()
-	_place(win_panel, Control.PRESET_FULL_RECT, 0, 0, 0, 0)
-	win_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	win_panel.add_child(_overlay_bg())
+func _build_shop() -> void:
+	shop = Control.new()
+	_place(shop, Control.PRESET_FULL_RECT, 0, 0, 0, 0)
+	shop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	shop.add_child(_overlay_bg())
+	var sc := ScrollContainer.new()
+	_place(sc, Control.PRESET_CENTER, -480, -330, 480, 330)
+	shop.add_child(sc)
 	var vb := VBoxContainer.new()
-	_place(vb, Control.PRESET_CENTER, -400, -240, 400, 240)
-	vb.alignment = BoxContainer.ALIGNMENT_CENTER
-	vb.add_theme_constant_override("separation", 18)
-	win_panel.add_child(vb)
-	var title := _label("¡MAESTRO CARPINTERO!", 64, Color(1.0, 0.85, 0.3))
+	vb.custom_minimum_size = Vector2(920, 0)
+	vb.add_theme_constant_override("separation", 12)
+	sc.add_child(vb)
+	var title := _label("TIENDA", 54, Color(1.0, 0.85, 0.3))
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vb.add_child(title)
-	win_info = _label("", 30)
-	win_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	vb.add_child(win_info)
-	var b1 := _button("Seguir clavando (infinito)", 30)
-	b1.custom_minimum_size = Vector2(440, 64)
-	b1.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	b1.pressed.connect(func(): continue_endless.emit())
-	vb.add_child(b1)
-	var b2 := _button("Empezar de nuevo (conservo mejoras)", 26)
-	b2.custom_minimum_size = Vector2(440, 60)
-	b2.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	b2.pressed.connect(func(): restart_all.emit())
-	vb.add_child(b2)
-	add_child(win_panel)
-	win_panel.visible = false
+	shop_list = VBoxContainer.new()
+	shop_list.add_theme_constant_override("separation", 10)
+	vb.add_child(shop_list)
+	shop_info = _label("", 24)
+	shop_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	shop_info.custom_minimum_size = Vector2(900, 0)
+	vb.add_child(shop_info)
+	btn_sound = _button("Sonido: SI", 26)
+	btn_sound.custom_minimum_size = Vector2(0, 56)
+	btn_sound.pressed.connect(func(): toggle_sound.emit())
+	vb.add_child(btn_sound)
+	btn_vibrate = _button("Vibración: SI", 26)
+	btn_vibrate.custom_minimum_size = Vector2(0, 56)
+	btn_vibrate.pressed.connect(func(): toggle_vibrate.emit())
+	vb.add_child(btn_vibrate)
+	var close := _button("CERRAR", 34)
+	close.custom_minimum_size = Vector2(0, 68)
+	close.pressed.connect(func(): shop_closed.emit())
+	vb.add_child(close)
+	add_child(shop)
+	shop.visible = false
+
+# ---------- layout por cuadro ----------
+
+func hit_center() -> Vector2:
+	var vp: Vector2 = get_viewport().get_visible_rect().size
+	return Vector2(vp.x - 150.0, vp.y - 160.0)
+
+func hit_radius() -> float:
+	return HIT_R
+
+func is_over_ui(pos: Vector2) -> bool:
+	return shop_btn.get_global_rect().has_point(pos)
+
+func _process(_delta: float) -> void:
+	var vp: Vector2 = get_viewport().get_visible_rect().size
+	hit_btn.position = hit_center() - hit_btn.size * 0.5
+	if _hit_down:
+		hit_btn.modulate = Color(1.0, 1.0, 1.0, 1.0)
+		hit_btn.scale = Vector2(0.94, 0.94)
+		hit_btn.pivot_offset = hit_btn.size * 0.5
+	else:
+		hit_btn.modulate = Color(1.0, 1.0, 1.0, 0.85)
+		hit_btn.scale = Vector2.ONE
+	if _joy_active:
+		joy_base.position = _joy_origin - joy_base.size * 0.5
+		joy_stick.position = _joy_pos - joy_stick.size * 0.5
+		joy_base.modulate.a = 1.0
+		joy_stick.modulate.a = 1.0
+	else:
+		var c := Vector2(190.0, vp.y - 170.0)
+		joy_base.position = c - joy_base.size * 0.5
+		joy_stick.position = c - joy_stick.size * 0.5
+		joy_base.modulate.a = 0.5
+		joy_stick.modulate.a = 0.5
+	crosshair.position = vp * 0.5 - crosshair.size * 0.5
 
 # ---------- API ----------
 
-func set_playing(on: bool) -> void:
-	for c in play_ui:
-		c.visible = on
+func set_joystick(active: bool, origin: Vector2, pos: Vector2) -> void:
+	_joy_active = active
+	_joy_origin = origin
+	_joy_pos = pos
 
-func set_marker(m: float) -> void:
-	marker.position.x = m * BAR_W - 4.0
+func set_hit_pressed(down: bool) -> void:
+	_hit_down = down
 
-func set_stats(done: int, total: int, coins: int, streak: int, endless: bool) -> void:
-	if endless:
-		counter.text = "Clavos %d (infinito)" % done
-	else:
-		counter.text = "Clavos %d / %d" % [done, total]
-	total_bar.value = float(done)
-	coins_label.text = "Monedas: %d" % coins
-	if streak >= 2:
-		streak_label.text = "Racha x%d" % streak
-	else:
-		streak_label.text = ""
+func set_touch_visible(on: bool) -> void:
+	joy_base.visible = on
+	joy_stick.visible = on
+	hit_btn.visible = on
+	crosshair.visible = on
+	shop_btn.visible = on
 
-func set_nail_info(name_text: String, progress: float, needed: float) -> void:
-	nail_label.text = "%s   %d / %d" % [name_text, int(progress), int(needed)]
-
-func set_upgrades(power_text: String, power_on: bool, speed_text: String, speed_on: bool) -> void:
-	btn_power.text = power_text
-	btn_power.disabled = not power_on
-	btn_speed.text = speed_text
-	btn_speed.disabled = not speed_on
+func set_status(credits_text: String, rate_text: String, field_text: String, field_pct: float, boost_text: String) -> void:
+	credits_label.text = credits_text
+	rate_label.text = rate_text
+	field_label.text = field_text
+	field_bar.value = field_pct
+	boost_label.text = boost_text
 
 func set_toggle_labels(sound_on: bool, vibrate_on: bool) -> void:
 	if sound_on:
@@ -260,28 +276,53 @@ func set_toggle_labels(sound_on: bool, vibrate_on: bool) -> void:
 	else:
 		btn_vibrate.text = "Vibración: NO"
 
-func flash_text(text: String, color: Color, font_size: int = 56) -> void:
+func flash_text(text: String, color: Color, font_size: int = 52) -> void:
 	flash_label.text = text
 	flash_label.add_theme_font_size_override("font_size", font_size)
 	flash_label.add_theme_color_override("font_color", color)
 	if _flash_tween != null and _flash_tween.is_valid():
 		_flash_tween.kill()
 	flash_label.modulate.a = 1.0
-	flash_label.scale = Vector2(1.4, 1.4)
+	flash_label.scale = Vector2(1.3, 1.3)
 	_flash_tween = create_tween()
 	_flash_tween.tween_property(flash_label, "scale", Vector2.ONE, 0.15)
-	_flash_tween.tween_property(flash_label, "modulate:a", 0.0, 0.5).set_delay(0.35)
+	_flash_tween.tween_property(flash_label, "modulate:a", 0.0, 0.6).set_delay(1.2)
+
+func popup_text(text: String, color: Color, font_size: int = 32) -> void:
+	var l := _label(text, font_size, color)
+	var vp: Vector2 = get_viewport().get_visible_rect().size
+	l.position = Vector2(vp.x * 0.5 + randf_range(-90.0, 90.0), vp.y * 0.42 + randf_range(-30.0, 30.0))
+	add_child(l)
+	var t := create_tween()
+	t.set_parallel(true)
+	t.tween_property(l, "position:y", l.position.y - 90.0, 0.8)
+	t.tween_property(l, "modulate:a", 0.0, 0.8)
+	t.chain().tween_callback(l.queue_free)
 
 func show_menu(info: String) -> void:
 	menu_info.text = info
 	menu.visible = true
+	set_touch_visible(false)
 
 func hide_menu() -> void:
 	menu.visible = false
+	set_touch_visible(true)
 
-func show_win(info: String) -> void:
-	win_info.text = info
-	win_panel.visible = true
+func open_shop(items: Array, info: String) -> void:
+	refresh_shop(items, info)
+	shop.visible = true
 
-func hide_win() -> void:
-	win_panel.visible = false
+func refresh_shop(items: Array, info: String) -> void:
+	shop_info.text = info
+	for c in shop_list.get_children():
+		c.queue_free()
+	for it in items:
+		var item_id: String = str(it["id"])
+		var b := _button(str(it["text"]), 26)
+		b.custom_minimum_size = Vector2(0, 64)
+		b.disabled = not bool(it["enabled"])
+		b.pressed.connect(func(): shop_buy.emit(item_id))
+		shop_list.add_child(b)
+
+func close_shop() -> void:
+	shop.visible = false

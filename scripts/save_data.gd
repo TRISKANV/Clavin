@@ -1,16 +1,22 @@
 extends RefCounted
 
-const PATH: String = "user://clavos_save.cfg"
+const PATH: String = "user://campo_save.cfg"
 
 static func defaults() -> Dictionary:
 	return {
-		"done": 0,
-		"coins": 0,
-		"power": 1,
-		"speed": 0,
-		"best_streak": 0,
-		"hits": 0,
-		"time": 0.0,
+		"credits": 0,
+		"tool": 0,
+		"arm": 0,
+		"machines": 0,
+		"motor": 0,
+		"found_mask": 1,
+		"total_cleared": 0,
+		"field_level": 0,
+		"field_seed": 0,
+		"alive": PackedByteArray(),
+		"px": 0.0,
+		"pz": 7.0,
+		"yaw": 3.14159,
 		"sound": true,
 		"vibrate": true,
 	}
