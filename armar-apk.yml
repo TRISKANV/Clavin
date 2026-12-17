@@ -1,0 +1,160 @@
+name: Armar APK desde ZIP
+
+# Subí un .zip a la raíz del repo y este bot lo desempaqueta,
+# acomoda los archivos y compila el APK. También se puede correr a mano.
+on:
+  push:
+    paths:
+      - '*.zip'
+      - '.github/workflows/armar-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  desempaquetar:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Desempaquetar ZIP y acomodar archivos
+        run: |
+          shopt -s nullglob
+          zips=(*.zip)
+          if [ ${#zips[@]} -eq 0 ]; then
+            echo "No hay ZIP en la raíz, se compila lo que ya está en el repo."
+            exit 0
+          fi
+          for z in "${zips[@]}"; do
+            rm -rf /tmp/x && mkdir -p /tmp/x
+            unzip -q -o "$z" -d /tmp/x
+            proj=$(find /tmp/x -name project.godot -not -path '*/__MACOSX/*' | head -n1)
+            if [ -z "$proj" ]; then
+              echo "::error::El ZIP $z no tiene project.godot"
+              exit 1
+            fi
+            src=$(dirname "$proj")
+            rm -rf "$src/.github" "$src/__MACOSX"
+            cp -a "$src"/. .
+            rm -f "$z"
+          done
+          git config user.name "zip-bot"
+          git config user.email "zip-bot@users.noreply.github.com"
+          git add -A
+          git commit -m "Bot: desempaquetar ZIP y acomodar archivos" || echo "Sin cambios"
+          git push
+
+  compilar:
+    needs: desempaquetar
+    runs-on: ubuntu-22.04
+    container:
+      image: barichello/godot-ci:4.3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - name: Preparar plantillas, Java, Android SDK y keystore
+        run: |
+          mkdir -p ~/.local/share/godot/export_templates ~/.config/godot build
+          mv /root/.local/share/godot/export_templates/4.3.stable ~/.local/share/godot/export_templates/4.3.stable || true
+
+          # Buscar un JDK real (con javac)
+          JAVA_DIR=""
+          for d in "$JAVA_HOME" /usr/lib/jvm/*; do
+            if [ -n "$d" ] && [ -x "$d/bin/javac" ]; then JAVA_DIR="$d"; break; fi
+          done
+          if [ -z "$JAVA_DIR" ]; then
+            JAVA_DIR="$(dirname "$(dirname "$(readlink -f "$(which javac)")")")"
+          fi
+
+          # Buscar el Android SDK
+          SDK_DIR=""
+          for d in "$ANDROID_HOME" "$ANDROID_SDK_ROOT" /usr/lib/android-sdk /root/android-sdk /opt/android-sdk /usr/local/lib/android/sdk; do
+            if [ -n "$d" ] && [ -d "$d/build-tools" ]; then SDK_DIR="$d"; break; fi
+          done
+
+          # Godot 4.3 pide build-tools 34 y la imagen trae la 33: copiamos la más nueva
+          if [ -n "$SDK_DIR" ]; then
+            latest=$(ls "$SDK_DIR/build-tools" | sort -V | tail -n1)
+            for v in 34.0.0 35.0.0; do
+              if [ ! -d "$SDK_DIR/build-tools/$v" ]; then
+                cp -r "$SDK_DIR/build-tools/$latest" "$SDK_DIR/build-tools/$v"
+              fi
+            done
+          fi
+
+          echo "JAVA_DIR=$JAVA_DIR"
+          echo "SDK_DIR=$SDK_DIR"
+          ls /usr/lib/jvm || true
+          ls "$SDK_DIR" || true
+          ls "$SDK_DIR/build-tools" || true
+
+          keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android \
+            -keystore debug.keystore -storepass android \
+            -dname "CN=Android Debug,O=Android,C=US" -validity 9999 -deststoretype pkcs12
+
+          # Godot 4.3 puede leer uno u otro nombre: escribimos los dos
+          for f in editor_settings-4.tres editor_settings-4.3.tres; do
+            cat > ~/.config/godot/$f <<EOT
+          [gd_resource type="EditorSettings" format=3]
+          [resource]
+          export/android/java_sdk_path = "$JAVA_DIR"
+          export/android/android_sdk_path = "$SDK_DIR"
+          export/android/debug_keystore = "$GITHUB_WORKSPACE/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          EOT
+          done
+          ls -la ~/.config/godot
+          echo "JAVA_HOME=$JAVA_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+      - name: Importar y exportar APK
+        shell: bash
+        run: |
+          T=~/.local/share/godot/export_templates/4.3.stable
+          # Si faltan las plantillas de Android, buscarlas y copiarlas
+          if [ ! -f "$T/android_debug.apk" ]; then
+            found=$(find / -xdev -name android_debug.apk 2>/dev/null | head -n1)
+            if [ -n "$found" ]; then
+              mkdir -p "$T"
+              cp -r "$(dirname "$found")"/. "$T"/
+            fi
+          fi
+
+          # Godot exige compresion de texturas ETC2/ASTC para Android
+          if ! grep -q "import_etc2_astc" project.godot; then
+            if grep -q '^\[rendering\]' project.godot; then
+              sed -i '/^\[rendering\]/a textures/vram_compression/import_etc2_astc=true' project.godot
+            else
+              printf '\n[rendering]\ntextures/vram_compression/import_etc2_astc=true\n' >> project.godot
+            fi
+          fi
+          echo "== project.godot =="
+          cat project.godot
+
+          # Godot puede pedir la plataforma 34: copiamos la mas nueva instalada
+          if [ -d "$ANDROID_HOME/platforms" ]; then
+            latestp=$(ls "$ANDROID_HOME/platforms" | sort -V | tail -n1)
+            if [ -n "$latestp" ] && [ ! -d "$ANDROID_HOME/platforms/android-34" ]; then
+              cp -r "$ANDROID_HOME/platforms/$latestp" "$ANDROID_HOME/platforms/android-34"
+            fi
+          fi
+          echo "== DIAGNOSTICO: SDK =="
+          ls "$ANDROID_HOME" || true
+          ls "$ANDROID_HOME/platforms" || true
+          ls "$ANDROID_HOME/platform-tools" | head -5 || true
+          ls "$ANDROID_HOME/cmdline-tools" || true
+          java -version 2>&1 | head -3 || true
+
+          godot --headless --import || true
+          set +e
+          godot --headless --verbose --export-debug "Android" build/clavos.apk > export.log 2>&1
+          code=$?
+          echo "== LOG COMPLETO de exportacion (codigo $code) =="
+          head -150 export.log
+          ls -la build || true
+          exit $code
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clavos-apk
+          path: build/clavos.apk
