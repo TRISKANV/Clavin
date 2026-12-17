@@ -19,6 +19,9 @@ const WIND_POS := Vector3(0.45, -0.55, -0.7)
 const STRIKE_POS := Vector3(0.0, -0.5, -0.3)
 const REST_ROT: float = -18.0
 const MM_N: int = 24
+const ROLLER_PATH: String = "res://assets/road_roller.glb"
+const ROLLER_SCALE: float = 1.6
+const ROLLER_YAW: float = -90.0
 
 const TOOL_NAMES: Array = ["Martillo", "Mazo de madera", "Maza de hierro", "Martillo gigante", "Martillo de obra", "Martillo cósmico", "Martillo del infinito"]
 const TOOL_RADIUS: Array = [0.35, 0.6, 1.0, 1.6, 2.4, 3.5, 5.0]
@@ -80,6 +83,7 @@ var grid: Dictionary = {}
 
 # máquinas, decoraciones, jefe
 var machines: Array = []
+var roller_scene: PackedScene = null
 var deco_built: Array = [false, false, false, false, false]
 var deco_lights: Array = []
 var colossus_node: Node3D
@@ -136,6 +140,10 @@ func _ready() -> void:
 	if int(data["field_seed"]) == 0:
 		data["field_seed"] = (randi() % 2000000000) + 1
 	_build_audio()
+	if ResourceLoader.exists(ROLLER_PATH):
+		var rres: Resource = load(ROLLER_PATH)
+		if rres is PackedScene:
+			roller_scene = rres
 	_build_world()
 	_build_player()
 	_build_fx()
@@ -191,7 +199,7 @@ func _compute_offline() -> void:
 			var earned: int = int(mrate_s * elapsed * 0.5)
 			if earned > 0:
 				data["credits"] = int(data["credits"]) + earned
-				offline_text = "Mientras no estabas, tus máquinas ganaron %s créditos" % _fmt(float(earned))
+				offline_text = "Mientras no estabas, tus aplanadoras ganaron %s créditos" % _fmt(float(earned))
 
 # ---------------------------------------------------------------- audio
 
@@ -982,18 +990,22 @@ func _defeat_colossus() -> void:
 func _spawn_machine() -> void:
 	var node := Node3D.new()
 	add_child(node)
-	var body_mat := _mat(Color(0.95, 0.55, 0.15), 0.6, 0.3)
-	_add_box(node, Vector3(0.6, 0.4, 0.8), Vector3(0.0, 0.35, 0.0), body_mat)
-	_add_cyl(node, 0.12, 0.2, Vector3(-0.3, 0.12, 0.25), _mat(Color(0.1, 0.1, 0.1), 0.9))
-	_add_cyl(node, 0.12, 0.2, Vector3(0.3, 0.12, 0.25), _mat(Color(0.1, 0.1, 0.1), 0.9))
-	var arm := Node3D.new()
-	arm.position = Vector3(0.0, 0.6, 0.35)
-	node.add_child(arm)
-	_add_box(arm, Vector3(0.06, 0.06, 0.6), Vector3(0.0, 0.0, 0.3), _mat(Color(0.3, 0.3, 0.35), 0.5, 0.8))
-	_add_box(arm, Vector3(0.18, 0.18, 0.12), Vector3(0.0, 0.0, 0.62), _mat(Color(0.6, 0.6, 0.65), 0.4, 0.8))
+	var body := Node3D.new()
+	node.add_child(body)
+	if roller_scene != null:
+		var holder := Node3D.new()
+		holder.rotation_degrees = Vector3(0.0, ROLLER_YAW, 0.0)
+		holder.scale = Vector3.ONE * ROLLER_SCALE
+		body.add_child(holder)
+		holder.add_child(roller_scene.instantiate())
+	else:
+		var body_mat := _mat(Color(0.95, 0.55, 0.15), 0.6, 0.3)
+		_add_box(body, Vector3(0.6, 0.4, 0.8), Vector3(0.0, 0.35, 0.0), body_mat)
+		_add_cyl(body, 0.12, 0.2, Vector3(-0.3, 0.12, 0.25), _mat(Color(0.1, 0.1, 0.1), 0.9))
+		_add_cyl(body, 0.12, 0.2, Vector3(0.3, 0.12, 0.25), _mat(Color(0.1, 0.1, 0.1), 0.9))
 	var n: int = machines.size()
-	node.position = Vector3(-1.5 + 0.7 * float(n % 6), 0.0, 5.5 + 0.9 * float(n / 6))
-	machines.append({"node": node, "arm": arm, "target": Vector3.ZERO, "has": false, "t": 0.0, "retarget": randf() * 0.5})
+	node.position = Vector3(-2.4 + 1.6 * float(n % 4), 0.0, 6.5 + 1.5 * float(n / 4))
+	machines.append({"node": node, "arm": body, "target": Vector3.ZERO, "has": false, "t": 0.0, "retarget": randf() * 0.5})
 
 func _machine_speed() -> float:
 	return pow(1.25, float(int(data["motor"])))
@@ -1042,11 +1054,13 @@ func _update_machines(delta: float) -> void:
 			var step: float = minf(dist, 2.2 * spd * delta)
 			node.position += to / dist * step
 			node.rotation.y = atan2(to.x, to.z)
-			arm.rotation.x = 0.0
+			arm.rotation = Vector3.ZERO
+			arm.position.y = absf(sin(t_global * 14.0)) * 0.012
 		else:
 			m["t"] = float(m["t"]) + delta
 			var period: float = 0.9 / spd
-			arm.rotation.x = -absf(sin(float(m["t"]) / period * PI)) * 1.0
+			arm.rotation.z = sin(t_global * 40.0) * 0.025
+			arm.position.y = absf(sin(t_global * 30.0)) * 0.02
 			if float(m["t"]) >= period:
 				m["t"] = 0.0
 				m["has"] = false
@@ -1409,7 +1423,7 @@ func _check_hints() -> void:
 		hud.flash_text("¡Ya podés mejorar el martillo en TIENDA!", Color(0.8, 1.0, 0.8), 40)
 	elif (hints & 2) == 0 and credits >= 150 and (hints & 1) != 0:
 		data["hints"] = hints | 2
-		hud.flash_text("Probá comprar una máquina: clava por vos", Color(0.8, 1.0, 0.8), 40)
+		hud.flash_text("Probá comprar una aplanadora: aplasta clavos por vos", Color(0.8, 1.0, 0.8), 40)
 	elif (hints & 4) == 0 and colossus_node != null and (hints & 2) != 0:
 		data["hints"] = hints | 4
 		hud.flash_text("Hay un Clavo Colosal: buscá el rayo violeta", Color(0.85, 0.5, 1.0), 40)
@@ -1452,13 +1466,13 @@ func _shop_items() -> Array:
 	var nm: int = int(data["machines"])
 	if nm < MAX_MACHINES:
 		var c3: int = _machine_cost(nm)
-		items.append({"id": "machine", "text": "Comprar máquina #%d - %s créditos" % [nm + 1, _fmt(float(c3))], "enabled": credits >= c3})
+		items.append({"id": "machine", "text": "Comprar aplanadora #%d - %s créditos" % [nm + 1, _fmt(float(c3))], "enabled": credits >= c3})
 	else:
-		items.append({"id": "none", "text": "Máquinas al máximo (%d)" % MAX_MACHINES, "enabled": false})
+		items.append({"id": "none", "text": "Aplanadoras al máximo (%d)" % MAX_MACHINES, "enabled": false})
 	var motor: int = int(data["motor"])
 	if motor < MOTOR_COST.size():
 		var c4: int = int(MOTOR_COST[motor])
-		items.append({"id": "motor", "text": "Motores de máquinas Nv%d - %s créditos" % [motor + 1, _fmt(float(c4))], "enabled": credits >= c4})
+		items.append({"id": "motor", "text": "Motores de aplanadoras Nv%d - %s créditos" % [motor + 1, _fmt(float(c4))], "enabled": credits >= c4})
 	else:
 		items.append({"id": "none", "text": "Motores al máximo", "enabled": false})
 	var mag: int = int(data["magnet"])
@@ -1478,7 +1492,7 @@ func _shop_items() -> Array:
 func _shop_info() -> String:
 	var mask: int = int(data["found_mask"])
 	var stars: int = int(data["stars"])
-	var s: String = "Créditos: %s   Estrellas: %d (+%d%%)\nHerramienta: %s   Máquinas: %d   Imán: Nv%d\n" % [_fmt(float(int(data["credits"]))), stars, stars * 25, str(TOOL_NAMES[int(data["tool"])]), int(data["machines"]), int(data["magnet"])]
+	var s: String = "Créditos: %s   Estrellas: %d (+%d%%)\nHerramienta: %s   Aplanadoras: %d   Imán: Nv%d\n" % [_fmt(float(int(data["credits"]))), stars, stars * 25, str(TOOL_NAMES[int(data["tool"])]), int(data["machines"]), int(data["magnet"])]
 	s += "Clavos clavados: %d   Campos limpios: %d   Combo máx: %d   Colosales: %d\nTiempo jugado: %s\n\n" % [int(data["total_cleared"]), int(data["fields_cleared"]), int(data["best_combo"]), int(data["colossus_kills"]), _fmt_time(float(data["play_time"]))]
 	s += "Vitrina de clavos (cada raro suma +10%%):\n"
 	for t in 5:
