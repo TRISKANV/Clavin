@@ -114,28 +114,44 @@ jobs:
           T=~/.local/share/godot/export_templates/4.3.stable
           # Si faltan las plantillas de Android, buscarlas y copiarlas
           if [ ! -f "$T/android_debug.apk" ]; then
-            echo "Faltan plantillas en $T, buscando..."
             found=$(find / -xdev -name android_debug.apk 2>/dev/null | head -n1)
             if [ -n "$found" ]; then
               mkdir -p "$T"
               cp -r "$(dirname "$found")"/. "$T"/
-              echo "Plantillas copiadas desde $(dirname "$found")"
             fi
           fi
-          echo "== DIAGNOSTICO: plantillas =="
-          ls "$T" | head -30 || true
-          echo "== DIAGNOSTICO: preset =="
-          cat export_presets.cfg
-          echo "== DIAGNOSTICO: ajustes del editor =="
-          cat ~/.config/godot/editor_settings-4.3.tres
-          echo "== DIAGNOSTICO: build-tools =="
-          ls "$ANDROID_HOME/build-tools" || true
+
+          # Godot exige compresion de texturas ETC2/ASTC para Android
+          if ! grep -q "import_etc2_astc" project.godot; then
+            if grep -q '^\[rendering\]' project.godot; then
+              sed -i '/^\[rendering\]/a textures/vram_compression/import_etc2_astc=true' project.godot
+            else
+              printf '\n[rendering]\ntextures/vram_compression/import_etc2_astc=true\n' >> project.godot
+            fi
+          fi
+          echo "== project.godot =="
+          cat project.godot
+
+          # Godot puede pedir la plataforma 34: copiamos la mas nueva instalada
+          if [ -d "$ANDROID_HOME/platforms" ]; then
+            latestp=$(ls "$ANDROID_HOME/platforms" | sort -V | tail -n1)
+            if [ -n "$latestp" ] && [ ! -d "$ANDROID_HOME/platforms/android-34" ]; then
+              cp -r "$ANDROID_HOME/platforms/$latestp" "$ANDROID_HOME/platforms/android-34"
+            fi
+          fi
+          echo "== DIAGNOSTICO: SDK =="
+          ls "$ANDROID_HOME" || true
+          ls "$ANDROID_HOME/platforms" || true
+          ls "$ANDROID_HOME/platform-tools" | head -5 || true
+          ls "$ANDROID_HOME/cmdline-tools" || true
+          java -version 2>&1 | head -3 || true
+
           godot --headless --import || true
           set +e
           godot --headless --verbose --export-debug "Android" build/clavos.apk > export.log 2>&1
           code=$?
-          echo "== RESUMEN del log de exportacion (codigo $code) =="
-          grep -iE "error|warn|template|android|sdk|java|keystore|apksigner|valid|missing" export.log | head -80
+          echo "== LOG COMPLETO de exportacion (codigo $code) =="
+          head -150 export.log
           ls -la build || true
           exit $code
       - uses: actions/upload-artifact@v4
