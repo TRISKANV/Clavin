@@ -3,7 +3,7 @@ extends RefCounted
 
 const RATE: int = 22050
 
-static func _to_stream(samples: PackedFloat32Array) -> AudioStreamWAV:
+static func _to_stream(samples: PackedFloat32Array, rate: int = 22050) -> AudioStreamWAV:
 	var bytes := PackedByteArray()
 	bytes.resize(samples.size() * 2)
 	for i in samples.size():
@@ -11,7 +11,7 @@ static func _to_stream(samples: PackedFloat32Array) -> AudioStreamWAV:
 		bytes.encode_s16(i * 2, v)
 	var w := AudioStreamWAV.new()
 	w.format = AudioStreamWAV.FORMAT_16_BITS
-	w.mix_rate = RATE
+	w.mix_rate = rate
 	w.stereo = false
 	w.data = bytes
 	return w
@@ -82,3 +82,97 @@ static func chime(freqs: PackedFloat32Array, step: float = 0.09) -> AudioStreamW
 			var t: float = float(i - start) / float(RATE)
 			s[i] += sin(TAU * freqs[k] * t) * exp(-t * 7.0) * 0.3
 	return _to_stream(s)
+
+static func footstep() -> AudioStreamWAV:
+	var n: int = int(RATE * 0.1)
+	var s := PackedFloat32Array()
+	s.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 41
+	var lp: float = 0.0
+	for i in n:
+		var t: float = float(i) / float(RATE)
+		lp = lp * 0.6 + rng.randf_range(-1.0, 1.0) * 0.4
+		s[i] = lp * exp(-t * 38.0) * 0.9
+	return _to_stream(s)
+
+static func chirp(variant: int) -> AudioStreamWAV:
+	var n: int = int(RATE * 0.22)
+	var s := PackedFloat32Array()
+	s.resize(n)
+	var f0: float = 2400.0 + 450.0 * float(variant)
+	var k: float = 9000.0
+	if variant == 1:
+		k = -7000.0
+	for i in n:
+		var t: float = float(i) / float(RATE)
+		var env: float = sin(PI * t / 0.22)
+		var phase: float = TAU * (f0 * t + 0.5 * k * t * t)
+		var trem: float = 0.6 + 0.4 * sin(TAU * 28.0 * t)
+		s[i] = sin(phase) * env * trem * 0.45
+	return _to_stream(s)
+
+static func loop_noise(coef: float, secs: float, seed_v: int, gain: float) -> AudioStreamWAV:
+	var n: int = int(RATE * secs)
+	var s := PackedFloat32Array()
+	s.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_v
+	var lp: float = 0.0
+	for i in n:
+		lp = lp * coef + rng.randf_range(-1.0, 1.0) * (1.0 - coef)
+		s[i] = lp * gain
+	var f: int = 1500
+	for i in f:
+		var a: float = float(i) / float(f)
+		s[n - f + i] = lerpf(s[n - f + i], s[i], a)
+	var w := _to_stream(s)
+	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	w.loop_begin = f
+	w.loop_end = n
+	return w
+
+static func crickets() -> AudioStreamWAV:
+	var n: int = RATE * 2
+	var s := PackedFloat32Array()
+	s.resize(n)
+	for i in n:
+		var t: float = float(i) / float(RATE)
+		var gate: float = pow(maxf(0.0, sin(TAU * 9.0 * t)), 2.0)
+		var wob: float = 0.6 + 0.4 * sin(TAU * 0.5 * t)
+		s[i] = sin(TAU * 4500.0 * t) * gate * wob * 0.25
+	var w := _to_stream(s)
+	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	w.loop_begin = 0
+	w.loop_end = n
+	return w
+
+static func music() -> AudioStreamWAV:
+	var rate: int = 11025
+	var step_t: float = 0.4
+	var notes: Array = [261.63, 329.63, 392.0, 523.25, 392.0, 329.63, 293.66, 392.0, 261.63, 329.63, 440.0, 523.25, 440.0, 392.0, 0.0, 0.0]
+	var n: int = int(float(rate) * step_t * 16.0)
+	var s := PackedFloat32Array()
+	s.resize(n)
+	for i in n:
+		var t: float = float(i) / float(rate)
+		s[i] = sin(TAU * 131.25 * t) * 0.07 + sin(TAU * 196.875 * t) * 0.05
+	for k in 16:
+		var f: float = float(notes[k])
+		if f <= 0.0:
+			continue
+		var start: int = int(float(rate) * step_t * float(k))
+		var stop: int = mini(n, start + int(float(rate) * 1.2))
+		for i in range(start, stop):
+			var t2: float = float(i - start) / float(rate)
+			s[i] += (sin(TAU * f * t2) * 0.5 + sin(TAU * f * 2.0 * t2) * 0.12) * exp(-t2 * 2.8) * 0.22
+	var fade: int = int(float(rate) * 0.08)
+	for i in fade:
+		var a: float = float(i) / float(fade)
+		s[i] *= a
+		s[n - 1 - i] *= a
+	var w := _to_stream(s, rate)
+	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	w.loop_begin = 0
+	w.loop_end = n
+	return w

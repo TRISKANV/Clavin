@@ -1,5 +1,5 @@
 extends CanvasLayer
-# Interfaz táctil: joystick, botón de golpe, tienda y estado.
+# Interfaz táctil: joystick, botón de golpe, minimapa, tienda y estado.
 
 signal start_pressed
 signal shop_pressed
@@ -7,20 +7,28 @@ signal shop_closed
 signal shop_buy(id: String)
 signal toggle_sound
 signal toggle_vibrate
+signal toggle_music
+signal cycle_sens
+signal toggle_quality
 
 const HIT_R: float = 95.0
+const JOY_R_DIAM: float = 190.0
+const MM_SIZE: float = 200.0
 
 var credits_label: Label
 var rate_label: Label
 var field_label: Label
 var field_bar: ProgressBar
 var boost_label: Label
+var combo_label: Label
+var event_label: Label
 var flash_label: Label
 var shop_btn: Button
 var joy_base: Panel
 var joy_stick: Panel
 var hit_btn: Panel
 var crosshair: ColorRect
+var mm: Control
 var menu: Control
 var menu_info: Label
 var shop: Control
@@ -28,16 +36,30 @@ var shop_list: VBoxContainer
 var shop_info: Label
 var btn_sound: Button
 var btn_vibrate: Button
+var btn_music: Button
+var btn_sens: Button
+var btn_quality: Button
 var _flash_tween: Tween
 var _joy_active: bool = false
 var _joy_origin: Vector2 = Vector2.ZERO
 var _joy_pos: Vector2 = Vector2.ZERO
 var _hit_down: bool = false
 
+# minimapa
+var mm_cells: PackedByteArray = PackedByteArray()
+var mm_n: int = 24
+var mm_extent: float = 46.0
+var mm_player: Vector2 = Vector2.ZERO
+var mm_yaw: float = 0.0
+var mm_machines: PackedVector2Array = PackedVector2Array()
+var mm_col: Vector2 = Vector2.ZERO
+var mm_has_col: bool = false
+
 func _ready() -> void:
 	layer = 10
 	_build_vignette()
 	_build_status()
+	_build_minimap()
 	_build_touch()
 	_build_menu()
 	_build_shop()
@@ -105,9 +127,17 @@ func _build_status() -> void:
 	field_bar.size = Vector2(300, 14)
 	field_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(field_bar)
-	boost_label = _label("", 24, Color(0.7, 0.9, 1.0))
+	boost_label = _label("", 22, Color(0.7, 0.9, 1.0))
 	boost_label.position = Vector2(24, 158)
 	add_child(boost_label)
+	combo_label = _label("", 30, Color(1.0, 0.6, 0.2))
+	combo_label.position = Vector2(24, 188)
+	add_child(combo_label)
+
+	event_label = _label("", 26, Color(1.0, 0.95, 0.7))
+	_place(event_label, Control.PRESET_CENTER_TOP, -300, 12, 300, 52)
+	event_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	add_child(event_label)
 
 	shop_btn = _button("TIENDA", 30)
 	_place(shop_btn, Control.PRESET_TOP_RIGHT, -210, 16, -20, 80)
@@ -121,11 +151,44 @@ func _build_status() -> void:
 	add_child(crosshair)
 
 	flash_label = _label("", 52)
-	_place(flash_label, Control.PRESET_CENTER_TOP, -500, 200, 500, 280)
+	_place(flash_label, Control.PRESET_CENTER_TOP, -520, 200, 520, 280)
 	flash_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	flash_label.pivot_offset = Vector2(500, 40)
+	flash_label.pivot_offset = Vector2(520, 40)
 	flash_label.modulate.a = 0.0
 	add_child(flash_label)
+
+func _build_minimap() -> void:
+	mm = Control.new()
+	_place(mm, Control.PRESET_TOP_RIGHT, -220, 96, -20, 296)
+	mm.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mm.draw.connect(_draw_minimap)
+	add_child(mm)
+
+func _to_map(world: Vector2) -> Vector2:
+	var c := Vector2(MM_SIZE * 0.5, MM_SIZE * 0.5)
+	return c + world * ((MM_SIZE * 0.5 - 4.0) / mm_extent)
+
+func _draw_minimap() -> void:
+	var c := Vector2(MM_SIZE * 0.5, MM_SIZE * 0.5)
+	mm.draw_circle(c, MM_SIZE * 0.5, Color(0, 0, 0, 0.5))
+	var cell: float = MM_SIZE / float(mm_n)
+	if mm_cells.size() == mm_n * mm_n:
+		for gy in mm_n:
+			for gx in mm_n:
+				var v: int = mm_cells[gy * mm_n + gx]
+				if v > 0:
+					var p := Vector2(float(gx) * cell, float(gy) * cell)
+					if (p + Vector2(cell, cell) * 0.5 - c).length() <= MM_SIZE * 0.5 - 3.0:
+						mm.draw_rect(Rect2(p, Vector2(cell, cell)), Color(0.75, 0.5, 0.25, 0.15 + float(v) / 255.0 * 0.7))
+	for i in mm_machines.size():
+		mm.draw_circle(_to_map(mm_machines[i]), 3.0, Color(1.0, 0.6, 0.1, 1.0))
+	if mm_has_col:
+		mm.draw_circle(_to_map(mm_col), 5.0, Color(0.8, 0.3, 1.0, 1.0))
+	var pp: Vector2 = _to_map(mm_player)
+	var f := Vector2(-sin(mm_yaw), -cos(mm_yaw))
+	var perp := Vector2(-f.y, f.x)
+	mm.draw_colored_polygon(PackedVector2Array([pp + f * 9.0, pp - f * 5.0 + perp * 5.0, pp - f * 5.0 - perp * 5.0]), Color(1, 1, 1, 1))
+	mm.draw_arc(c, MM_SIZE * 0.5 - 1.0, 0.0, TAU, 48, Color(1, 1, 1, 0.6), 2.0)
 
 func _build_touch() -> void:
 	joy_base = _circle(JOY_R_DIAM, Color(0, 0, 0, 0.25))
@@ -137,8 +200,6 @@ func _build_touch() -> void:
 	l.position = Vector2(34, 74)
 	hit_btn.add_child(l)
 	add_child(hit_btn)
-
-const JOY_R_DIAM: float = 190.0
 
 func _overlay_bg() -> ColorRect:
 	var bg := ColorRect.new()
@@ -153,7 +214,7 @@ func _build_menu() -> void:
 	menu.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	menu.add_child(_overlay_bg())
 	var vb := VBoxContainer.new()
-	_place(vb, Control.PRESET_CENTER, -450, -240, 450, 240)
+	_place(vb, Control.PRESET_CENTER, -480, -260, 480, 260)
 	vb.alignment = BoxContainer.ALIGNMENT_CENTER
 	vb.add_theme_constant_override("separation", 22)
 	menu.add_child(vb)
@@ -200,6 +261,18 @@ func _build_shop() -> void:
 	btn_vibrate.custom_minimum_size = Vector2(0, 56)
 	btn_vibrate.pressed.connect(func(): toggle_vibrate.emit())
 	vb.add_child(btn_vibrate)
+	btn_music = _button("Música: SI", 26)
+	btn_music.custom_minimum_size = Vector2(0, 56)
+	btn_music.pressed.connect(func(): toggle_music.emit())
+	vb.add_child(btn_music)
+	btn_sens = _button("Sensibilidad de cámara: media", 26)
+	btn_sens.custom_minimum_size = Vector2(0, 56)
+	btn_sens.pressed.connect(func(): cycle_sens.emit())
+	vb.add_child(btn_sens)
+	btn_quality = _button("Gráficos: altos", 26)
+	btn_quality.custom_minimum_size = Vector2(0, 56)
+	btn_quality.pressed.connect(func(): toggle_quality.emit())
+	vb.add_child(btn_quality)
 	var close := _button("CERRAR", 34)
 	close.custom_minimum_size = Vector2(0, 68)
 	close.pressed.connect(func(): shop_closed.emit())
@@ -258,23 +331,37 @@ func set_touch_visible(on: bool) -> void:
 	hit_btn.visible = on
 	crosshair.visible = on
 	shop_btn.visible = on
+	mm.visible = on
 
-func set_status(credits_text: String, rate_text: String, field_text: String, field_pct: float, boost_text: String) -> void:
+func set_status(credits_text: String, rate_text: String, field_text: String, field_pct: float, boost_text: String, combo_text: String, event_text: String) -> void:
 	credits_label.text = credits_text
 	rate_label.text = rate_text
 	field_label.text = field_text
 	field_bar.value = field_pct
 	boost_label.text = boost_text
+	combo_label.text = combo_text
+	event_label.text = event_text
 
-func set_toggle_labels(sound_on: bool, vibrate_on: bool) -> void:
-	if sound_on:
-		btn_sound.text = "Sonido: SI"
-	else:
-		btn_sound.text = "Sonido: NO"
-	if vibrate_on:
-		btn_vibrate.text = "Vibración: SI"
-	else:
-		btn_vibrate.text = "Vibración: NO"
+func set_minimap_cells(cells: PackedByteArray, n: int, extent: float) -> void:
+	mm_cells = cells
+	mm_n = n
+	mm_extent = extent
+	mm.queue_redraw()
+
+func set_minimap_dynamic(player_pos: Vector2, yaw: float, machines: PackedVector2Array, col_pos: Vector2, has_col: bool) -> void:
+	mm_player = player_pos
+	mm_yaw = yaw
+	mm_machines = machines
+	mm_col = col_pos
+	mm_has_col = has_col
+	mm.queue_redraw()
+
+func set_toggle_labels(sound_on: bool, vibrate_on: bool, music_on: bool, sens_name: String, quality_high: bool) -> void:
+	btn_sound.text = "Sonido: SI" if sound_on else "Sonido: NO"
+	btn_vibrate.text = "Vibración: SI" if vibrate_on else "Vibración: NO"
+	btn_music.text = "Música: SI" if music_on else "Música: NO"
+	btn_sens.text = "Sensibilidad de cámara: %s" % sens_name
+	btn_quality.text = "Gráficos: altos" if quality_high else "Gráficos: bajos (más fluido)"
 
 func flash_text(text: String, color: Color, font_size: int = 52) -> void:
 	flash_label.text = text
@@ -286,7 +373,7 @@ func flash_text(text: String, color: Color, font_size: int = 52) -> void:
 	flash_label.scale = Vector2(1.3, 1.3)
 	_flash_tween = create_tween()
 	_flash_tween.tween_property(flash_label, "scale", Vector2.ONE, 0.15)
-	_flash_tween.tween_property(flash_label, "modulate:a", 0.0, 0.6).set_delay(1.2)
+	_flash_tween.tween_property(flash_label, "modulate:a", 0.0, 0.6).set_delay(1.4)
 
 func popup_text(text: String, color: Color, font_size: int = 32) -> void:
 	var l := _label(text, font_size, color)

@@ -3,6 +3,7 @@ extends Node3D
 const Sfx = preload("res://scripts/sfx.gd")
 const SaveData = preload("res://scripts/save_data.gd")
 const HudScript = preload("res://scripts/hud.gd")
+const SkyScript = preload("res://scripts/sky.gd")
 
 enum State { MENU, PLAYING, SHOP }
 
@@ -12,18 +13,20 @@ const MIN_REACH: float = 0.9
 const EYE_H: float = 1.6
 const WALK_SPEED: float = 4.5
 const JOY_R: float = 90.0
-const LOOK_SENS: float = 0.22
 const BASE_FOV: float = 70.0
 const REST_POS := Vector3(0.42, -0.72, -0.5)
 const WIND_POS := Vector3(0.45, -0.55, -0.7)
 const STRIKE_POS := Vector3(0.0, -0.5, -0.3)
 const REST_ROT: float = -18.0
+const MM_N: int = 24
 
 const TOOL_NAMES: Array = ["Martillo", "Mazo de madera", "Maza de hierro", "Martillo gigante", "Martillo de obra", "Martillo cósmico", "Martillo del infinito"]
 const TOOL_RADIUS: Array = [0.35, 0.6, 1.0, 1.6, 2.4, 3.5, 5.0]
 const TOOL_COST: Array = [0, 40, 300, 2500, 20000, 150000, 1200000]
 const ARM_COST: Array = [30, 150, 800, 5000, 40000]
 const MOTOR_COST: Array = [200, 1500, 12000, 90000, 700000]
+const MAGNET_R: Array = [0.0, 1.2, 2.0, 3.0, 4.2]
+const MAGNET_COST: Array = [500, 4000, 30000, 250000]
 const MAX_MACHINES: int = 20
 const NAIL_VALUE: Array = [1, 3, 10, 50, 500]
 const NAIL_SCALE: Array = [1.0, 1.25, 1.5, 1.9, 2.4]
@@ -32,10 +35,15 @@ const NAIL_COLORS: Array = [Color(0.45, 0.4, 0.38), Color(0.9, 0.45, 0.2), Color
 const DECO_AT: Array = [50, 300, 1500, 6000, 25000]
 const DECO_NAMES: Array = ["Farol", "Macetas", "Banco", "Bandera", "Huerta"]
 const HEAD_COLORS: Array = [Color(0.5, 0.5, 0.55), Color(0.6, 0.4, 0.2), Color(0.72, 0.74, 0.8), Color(0.9, 0.55, 0.25), Color(0.4, 0.8, 1.0), Color(0.7, 0.4, 1.0), Color(1.0, 0.85, 0.3)]
+const SENS_VALUES: Array = [0.14, 0.22, 0.34]
+const SENS_NAMES: Array = ["baja", "media", "alta"]
+const ACH_NAMES: Array = ["Primeros 100 clavos", "1.000 clavos", "10.000 clavos", "100.000 clavos", "Primer clavo raro", "Vitrina completa", "5 máquinas", "20 máquinas", "Herramienta máxima", "Campo limpio", "Derrotar al Clavo Colosal", "Combo x50", "Primera estrella"]
+const ACH_REWARD: Array = [100, 1000, 15000, 250000, 200, 5000, 1500, 50000, 500000, 3000, 8000, 5000, 20000]
 
 var state: State = State.MENU
 var data: Dictionary = {}
 var hud
+var sky_ctl
 
 var player: Node3D
 var cam: Camera3D
@@ -43,10 +51,14 @@ var hammer: Node3D
 var hammer_head: Node3D
 var head_mat: StandardMaterial3D
 var ring: MeshInstance3D
+var sun: DirectionalLight3D
+var moon: DirectionalLight3D
+var spot: SpotLight3D
 var yaw: float = 3.14159
 var pitch: float = 0.0
 var t_global: float = 0.0
 var swinging: bool = false
+var walk_amount: float = 0.0
 
 # touch
 var joy_id: int = -1
@@ -66,16 +78,43 @@ var alive: PackedByteArray = PackedByteArray()
 var alive_count: int = 0
 var grid: Dictionary = {}
 
-# máquinas, decoraciones
+# máquinas, decoraciones, jefe
 var machines: Array = []
 var deco_built: Array = [false, false, false, false, false]
+var deco_lights: Array = []
+var colossus_node: Node3D
+var colossus_pos: Vector3 = Vector3.ZERO
+var colossus_max: int = 12
+var vitrina_mats: Array = []
+var glass_mat: StandardMaterial3D
+var porch_light: OmniLight3D
+var cloud_mat: StandardMaterial3D
+var clouds_root: Node3D
+var grass_mi: MultiMeshInstance3D
+var flowers_mi: MultiMeshInstance3D
+var rain_fx: CPUParticles3D
+
+# economía / eventos
 var income_acc: float = 0.0
+var machine_acc: float = 0.0
 var rate: float = 0.0
+var mrate_s: float = 0.0
 var rate_timer: float = 0.0
 var status_timer: float = 0.0
 var save_timer: float = 0.0
+var mm_cells_timer: float = 2.5
+var mm_dyn_timer: float = 0.0
 var tick_cooldown: float = 0.0
 var popup_cooldown: float = 0.0
+var magnet_timer: float = 0.0
+var combo: int = 0
+var combo_timer: float = 0.0
+var golden_t: float = 0.0
+var event_timer: float = 200.0
+var bird_timer: float = 6.0
+var step_timer: float = 0.0
+var rebirth_confirm: bool = false
+var offline_text: String = ""
 
 # efectos / audio
 var dust: CPUParticles3D
@@ -83,6 +122,10 @@ var sparks: CPUParticles3D
 var players: Array[AudioStreamPlayer] = []
 var player_idx: int = 0
 var streams: Dictionary = {}
+var wind_p: AudioStreamPlayer
+var rain_p: AudioStreamPlayer
+var cricket_p: AudioStreamPlayer
+var music_p: AudioStreamPlayer
 var shake: float = 0.0
 
 # ---------------------------------------------------------------- inicio
@@ -98,6 +141,7 @@ func _ready() -> void:
 	_build_fx()
 	nail_mesh = _make_nail_mesh()
 	_setup_field(true)
+	_spawn_colossus()
 	hud = HudScript.new()
 	add_child(hud)
 	hud.start_pressed.connect(_on_start)
@@ -106,21 +150,30 @@ func _ready() -> void:
 	hud.shop_buy.connect(_on_shop_buy)
 	hud.toggle_sound.connect(_on_toggle_sound)
 	hud.toggle_vibrate.connect(_on_toggle_vibrate)
+	hud.toggle_music.connect(_on_toggle_music)
+	hud.cycle_sens.connect(_on_cycle_sens)
+	hud.toggle_quality.connect(_on_toggle_quality)
 	_apply_hammer_skin()
 	for i in int(data["machines"]):
 		_spawn_machine()
 	for i in DECO_AT.size():
 		if int(data["total_cleared"]) >= int(DECO_AT[i]):
 			_build_deco(i)
+	_update_vitrina()
 	player.position = Vector3(float(data["px"]), 0.0, float(data["pz"]))
 	yaw = float(data["yaw"])
 	_apply_look()
-	hud.set_toggle_labels(bool(data["sound"]), bool(data["vibrate"]))
+	_apply_quality()
+	_update_toggle_labels()
+	_compute_offline()
+	_update_minimap_cells()
 	_refresh_status()
 	state = State.MENU
 	var info: String = "Caminá con el joystick (izquierda).\nMirá arrastrando el dedo a la derecha.\nMantené GOLPE para clavar los clavos.\nGanás créditos: mejorá herramientas y comprá máquinas."
 	if int(data["total_cleared"]) > 0:
 		info = "Progreso guardado: %d clavos clavados\n\n" % int(data["total_cleared"]) + info
+	if offline_text != "":
+		info = offline_text + "\n\n" + info
 	hud.show_menu(info)
 
 func _on_start() -> void:
@@ -128,7 +181,27 @@ func _on_start() -> void:
 	state = State.PLAYING
 	hud.flash_text("¡Hay clavos por todos lados!", Color(1.0, 0.9, 0.5), 44)
 
+func _compute_offline() -> void:
+	var last: int = int(data["last_time"])
+	var now: int = int(Time.get_unix_time_from_system())
+	mrate_s = float(data["mrate"])
+	if last > 0 and now > last and int(data["machines"]) > 0:
+		var elapsed: float = minf(float(now - last), 14400.0)
+		if elapsed > 60.0 and mrate_s > 0.5:
+			var earned: int = int(mrate_s * elapsed * 0.5)
+			if earned > 0:
+				data["credits"] = int(data["credits"]) + earned
+				offline_text = "Mientras no estabas, tus máquinas ganaron %s créditos" % _fmt(float(earned))
+
 # ---------------------------------------------------------------- audio
+
+func _make_loop_player(stream: AudioStream) -> AudioStreamPlayer:
+	var p := AudioStreamPlayer.new()
+	p.stream = stream
+	p.volume_db = -80.0
+	add_child(p)
+	p.play()
+	return p
 
 func _build_audio() -> void:
 	streams = {
@@ -136,6 +209,10 @@ func _build_audio() -> void:
 		"weak": Sfx.weak(),
 		"swoosh": Sfx.swoosh(),
 		"perfect": Sfx.perfect(),
+		"step": Sfx.footstep(),
+		"chirp0": Sfx.chirp(0),
+		"chirp1": Sfx.chirp(1),
+		"chirp2": Sfx.chirp(2),
 		"done": Sfx.chime(PackedFloat32Array([660.0, 880.0, 1100.0])),
 		"milestone": Sfx.chime(PackedFloat32Array([523.0, 659.0, 784.0, 1046.0, 1318.0]), 0.1),
 		"buy": Sfx.chime(PackedFloat32Array([880.0, 1320.0]), 0.07),
@@ -144,6 +221,10 @@ func _build_audio() -> void:
 		var p := AudioStreamPlayer.new()
 		add_child(p)
 		players.append(p)
+	wind_p = _make_loop_player(Sfx.loop_noise(0.985, 3.0, 3, 6.0))
+	rain_p = _make_loop_player(Sfx.loop_noise(0.55, 2.0, 5, 1.2))
+	cricket_p = _make_loop_player(Sfx.crickets())
+	music_p = _make_loop_player(Sfx.music())
 
 func _play(key: String, vol_db: float = 0.0, pitch_s: float = 1.0) -> void:
 	if not bool(data["sound"]):
@@ -158,6 +239,32 @@ func _play(key: String, vol_db: float = 0.0, pitch_s: float = 1.0) -> void:
 func _vibrate(ms: int) -> void:
 	if bool(data["vibrate"]) and OS.has_feature("mobile"):
 		Input.vibrate_handheld(ms)
+
+func _update_ambience(delta: float) -> void:
+	var snd: bool = bool(data["sound"])
+	var rain: float = float(sky_ctl.rain)
+	var night: float = float(sky_ctl.night)
+	if not snd:
+		wind_p.volume_db = -80.0
+		rain_p.volume_db = -80.0
+		cricket_p.volume_db = -80.0
+		music_p.volume_db = -80.0
+		return
+	wind_p.volume_db = lerpf(-36.0, -22.0, rain)
+	if rain > 0.05:
+		rain_p.volume_db = lerpf(-34.0, -14.0, rain)
+	else:
+		rain_p.volume_db = -80.0
+	cricket_p.volume_db = lerpf(-80.0, -30.0, clampf(night * (1.0 - rain) * 1.4, 0.0, 1.0))
+	if bool(data["music"]):
+		music_p.volume_db = -19.0
+	else:
+		music_p.volume_db = -80.0
+	bird_timer -= delta
+	if bird_timer <= 0.0:
+		bird_timer = randf_range(4.0, 11.0)
+		if night < 0.4 and rain < 0.3:
+			_play("chirp%d" % randi_range(0, 2), -17.0, randf_range(0.9, 1.25))
 
 # ---------------------------------------------------------------- mundo
 
@@ -217,33 +324,31 @@ func _make_ground_texture() -> ImageTexture:
 
 func _build_world() -> void:
 	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.3, 0.5, 0.85)
-	sky_mat.sky_horizon_color = Color(0.75, 0.85, 0.95)
-	sky_mat.ground_horizon_color = Color(0.7, 0.8, 0.7)
-	sky_mat.ground_bottom_color = Color(0.4, 0.5, 0.4)
-	var sky := Sky.new()
-	sky.sky_material = sky_mat
+	var sky_res := Sky.new()
+	sky_res.sky_material = sky_mat
 	var e := Environment.new()
 	e.background_mode = Environment.BG_SKY
-	e.sky = sky
+	e.sky = sky_res
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	e.ambient_light_energy = 0.9
 	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	e.fog_enabled = true
-	e.fog_light_color = Color(0.75, 0.85, 0.95)
-	e.fog_density = 0.006
 	var we := WorldEnvironment.new()
 	we.environment = e
 	add_child(we)
 
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-50.0, -35.0, 0.0)
-	sun.light_energy = 1.1
-	sun.light_color = Color(1.0, 0.95, 0.85)
+	sun = DirectionalLight3D.new()
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance = 30.0
 	add_child(sun)
+	moon = DirectionalLight3D.new()
+	moon.light_color = Color(0.55, 0.65, 1.0)
+	moon.shadow_enabled = false
+	add_child(moon)
+
+	sky_ctl = SkyScript.new()
+	add_child(sky_ctl)
+	sky_ctl.setup(sun, moon, sky_mat, e, float(data["time_of_day"]))
 
 	# suelo
 	var ground := MeshInstance3D.new()
@@ -258,6 +363,8 @@ func _build_world() -> void:
 
 	_build_house()
 	_build_trees()
+	_build_scenery()
+	_build_vitrina()
 
 	# anillo de puntería
 	ring = MeshInstance3D.new()
@@ -287,14 +394,20 @@ func _build_house() -> void:
 	roof.position = Vector3(0.0, 3.35, 0.0)
 	house.add_child(roof)
 	_add_box(house, Vector3(0.9, 1.8, 0.1), Vector3(0.0, 0.9, 2.03), _mat(Color(0.4, 0.25, 0.12), 0.8))
-	var glass := _mat(Color(0.6, 0.8, 1.0), 0.2)
-	glass.emission_enabled = true
-	glass.emission = Color(0.9, 0.85, 0.6)
-	glass.emission_energy_multiplier = 0.6
-	_add_box(house, Vector3(0.8, 0.8, 0.1), Vector3(-1.5, 1.5, 2.03), glass)
-	_add_box(house, Vector3(0.8, 0.8, 0.1), Vector3(1.5, 1.5, 2.03), glass)
+	glass_mat = _mat(Color(0.6, 0.8, 1.0), 0.2)
+	glass_mat.emission_enabled = true
+	glass_mat.emission = Color(0.95, 0.85, 0.55)
+	glass_mat.emission_energy_multiplier = 0.4
+	_add_box(house, Vector3(0.8, 0.8, 0.1), Vector3(-1.5, 1.5, 2.03), glass_mat)
+	_add_box(house, Vector3(0.8, 0.8, 0.1), Vector3(1.5, 1.5, 2.03), glass_mat)
 	_add_box(house, Vector3(0.6, 1.4, 0.6), Vector3(1.6, 3.4, -0.8), _mat(Color(0.5, 0.4, 0.35), 0.9))
 	_add_box(house, Vector3(1.6, 0.05, 3.0), Vector3(0.0, 0.03, 3.6), _mat(Color(0.5, 0.38, 0.25), 1.0))
+	porch_light = OmniLight3D.new()
+	porch_light.position = Vector3(0.0, 2.4, 2.8)
+	porch_light.light_color = Color(1.0, 0.85, 0.55)
+	porch_light.light_energy = 0.0
+	porch_light.omni_range = 8.0
+	add_child(porch_light)
 
 func _build_trees() -> void:
 	var rng := RandomNumberGenerator.new()
@@ -337,6 +450,101 @@ func _build_trees() -> void:
 	lmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(lmi)
 
+func _scatter_multimesh(mesh: Mesh, count: int, seed_v: int, r_min: float, r_max: float, y_off: float, scale_min: float, scale_max: float, palette: Array) -> MultiMeshInstance3D:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_v
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = mesh
+	mm.instance_count = count
+	for i in count:
+		var a: float = rng.randf() * TAU
+		var r: float = sqrt(lerpf(r_min * r_min, r_max * r_max, rng.randf()))
+		var sc: float = rng.randf_range(scale_min, scale_max)
+		var b := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc, sc))
+		mm.set_instance_transform(i, Transform3D(b, Vector3(cos(a) * r, y_off * sc, sin(a) * r)))
+		var col: Color = palette[rng.randi() % palette.size()]
+		mm.set_instance_color(i, col.darkened(rng.randf_range(0.0, 0.2)))
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = mm
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.roughness = 0.9
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	return mi
+
+func _build_scenery() -> void:
+	var tuft := CylinderMesh.new()
+	tuft.top_radius = 0.0
+	tuft.bottom_radius = 0.05
+	tuft.height = 0.35
+	tuft.radial_segments = 4
+	tuft.rings = 1
+	grass_mi = _scatter_multimesh(tuft, 2500, 11, 5.0, 50.0, 0.17, 0.7, 1.4, [Color(0.25, 0.6, 0.2), Color(0.3, 0.7, 0.25), Color(0.2, 0.5, 0.18)])
+	var flower := SphereMesh.new()
+	flower.radius = 0.07
+	flower.height = 0.14
+	flower.radial_segments = 6
+	flower.rings = 3
+	flowers_mi = _scatter_multimesh(flower, 500, 13, 5.0, 50.0, 1.8, 0.8, 1.3, [Color(1.0, 0.9, 0.2), Color(1.0, 0.4, 0.5), Color(0.9, 0.9, 1.0), Color(0.7, 0.4, 1.0)])
+
+	# nubes
+	clouds_root = Node3D.new()
+	add_child(clouds_root)
+	cloud_mat = StandardMaterial3D.new()
+	cloud_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	cloud_mat.albedo_color = Color(1, 1, 1)
+	var cm := SphereMesh.new()
+	cm.radius = 1.0
+	cm.height = 2.0
+	cm.radial_segments = 10
+	cm.rings = 5
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 21
+	for i in 14:
+		var a: float = rng.randf() * TAU
+		var r: float = rng.randf_range(30.0, 110.0)
+		var cl := MeshInstance3D.new()
+		cl.mesh = cm
+		cl.material_override = cloud_mat
+		cl.position = Vector3(cos(a) * r, rng.randf_range(55.0, 85.0), sin(a) * r)
+		cl.scale = Vector3(rng.randf_range(10.0, 22.0), rng.randf_range(2.0, 4.0), rng.randf_range(6.0, 12.0))
+		cl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		clouds_root.add_child(cl)
+
+func _build_vitrina() -> void:
+	var root := Node3D.new()
+	root.position = Vector3(4.4, 0.0, 3.2)
+	root.rotation_degrees = Vector3(0.0, -25.0, 0.0)
+	add_child(root)
+	_add_box(root, Vector3(1.5, 0.8, 0.5), Vector3(0.0, 0.4, 0.0), _mat(Color(0.45, 0.3, 0.17), 0.8))
+	var glass := _mat(Color(0.7, 0.9, 1.0, 0.25), 0.1)
+	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_add_box(root, Vector3(1.5, 0.9, 0.5), Vector3(0.0, 1.25, 0.0), glass)
+	for t in 5:
+		var m := _mat(Color(0.12, 0.12, 0.12), 0.5, 0.6)
+		_add_cyl(root, 0.03 + 0.008 * float(t), 0.5, Vector3(-0.56 + 0.28 * float(t), 1.05, 0.0), m)
+		vitrina_mats.append(m)
+
+func _update_vitrina() -> void:
+	var mask: int = int(data["found_mask"])
+	for t in vitrina_mats.size():
+		var m: StandardMaterial3D = vitrina_mats[t]
+		if (mask & (1 << t)) != 0:
+			var col: Color = NAIL_COLORS[t]
+			if t == 4:
+				col = Color(1.0, 0.3, 0.8)
+			m.albedo_color = col
+			m.emission_enabled = true
+			m.emission = col
+			m.emission_energy_multiplier = 0.5
+		else:
+			m.albedo_color = Color(0.12, 0.12, 0.12)
+			m.emission_enabled = false
+
 func _build_deco(i: int) -> void:
 	if bool(deco_built[i]):
 		return
@@ -354,9 +562,10 @@ func _build_deco(i: int) -> void:
 			var l := OmniLight3D.new()
 			l.position = Vector3(2.6, 2.1, 4.2)
 			l.light_color = Color(1.0, 0.85, 0.55)
-			l.light_energy = 1.2
+			l.light_energy = 0.3
 			l.omni_range = 6.0
 			root.add_child(l)
+			deco_lights.append(l)
 		1:
 			for k in 3:
 				var x: float = -1.4 - 0.5 * float(k)
@@ -390,6 +599,13 @@ func _build_player() -> void:
 	player.add_child(cam)
 	cam.make_current()
 
+	spot = SpotLight3D.new()
+	spot.spot_range = 16.0
+	spot.spot_angle = 40.0
+	spot.light_energy = 0.0
+	spot.light_color = Color(1.0, 0.95, 0.8)
+	cam.add_child(spot)
+
 	hammer = Node3D.new()
 	hammer.position = REST_POS
 	hammer.rotation_degrees = Vector3(REST_ROT, 0.0, -6.0)
@@ -418,6 +634,29 @@ func _apply_hammer_skin() -> void:
 func _build_fx() -> void:
 	dust = _make_particles(Color(0.55, 0.45, 0.3), 18, 3.0, 0.07, 9.0, false)
 	sparks = _make_particles(Color(1.0, 0.85, 0.4), 22, 5.0, 0.04, 8.0, true)
+	rain_fx = CPUParticles3D.new()
+	rain_fx.emitting = false
+	rain_fx.amount = 450
+	rain_fx.lifetime = 0.75
+	rain_fx.local_coords = false
+	rain_fx.direction = Vector3(0.0, -1.0, 0.0)
+	rain_fx.spread = 2.0
+	rain_fx.initial_velocity_min = 11.0
+	rain_fx.initial_velocity_max = 13.0
+	rain_fx.gravity = Vector3.ZERO
+	rain_fx.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	rain_fx.emission_box_extents = Vector3(10.0, 0.1, 10.0)
+	var rmesh := BoxMesh.new()
+	rmesh.size = Vector3(0.012, 0.5, 0.012)
+	rain_fx.mesh = rmesh
+	var rmat := StandardMaterial3D.new()
+	rmat.albedo_color = Color(0.8, 0.9, 1.0, 0.5)
+	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rain_fx.material_override = rmat
+	rain_fx.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	rain_fx.position = Vector3(0.0, 9.0, 0.0)
+	player.add_child(rain_fx)
 
 func _make_particles(col: Color, amount: int, speed: float, size: float, grav: float, glow: bool) -> CPUParticles3D:
 	var p := CPUParticles3D.new()
@@ -444,6 +683,20 @@ func _make_particles(col: Color, amount: int, speed: float, size: float, grav: f
 	p.material_override = m
 	add_child(p)
 	return p
+
+func _apply_quality() -> void:
+	var q: int = int(data["quality"])
+	var high: bool = q == 1
+	sun.shadow_enabled = high
+	grass_mi.visible = high
+	flowers_mi.visible = high
+	if high:
+		get_viewport().msaa_3d = Viewport.MSAA_2X
+	else:
+		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
+
+func _update_toggle_labels() -> void:
+	hud.set_toggle_labels(bool(data["sound"]), bool(data["vibrate"]), bool(data["music"]), str(SENS_NAMES[int(data["sens"])]), int(data["quality"]) == 1)
 
 # ---------------------------------------------------------------- campo de clavos
 
@@ -577,14 +830,23 @@ func _boost() -> float:
 			c += 1
 	return 1.0 + 0.1 * float(c)
 
-func _sink_area(p: Vector3, r: float) -> Dictionary:
+func _credit_mult() -> float:
+	var m: float = _boost() * (1.0 + 0.25 * float(int(data["stars"])))
+	if golden_t > 0.0:
+		m *= 2.0
+	return m
+
+# src: 0 = jugador, 1 = máquina, 2 = imán
+func _sink_area(p: Vector3, r: float, src: int) -> Dictionary:
 	var ids: Array[int] = _nails_in_radius(p, r)
 	var total: int = 0
 	var best_rare: int = -1
-	var boost: float = _boost()
+	var mult: float = _credit_mult()
+	if src == 0:
+		mult *= 1.0 + 0.02 * float(mini(combo, 50))
 	for i in ids:
 		var t: int = ntype[i]
-		total += maxi(1, int(round(float(NAIL_VALUE[t]) * boost)))
+		total += maxi(1, int(round(float(NAIL_VALUE[t]) * mult)))
 		if t > 0:
 			var mask: int = int(data["found_mask"])
 			if (mask & (1 << t)) == 0:
@@ -595,8 +857,22 @@ func _sink_area(p: Vector3, r: float) -> Dictionary:
 		data["credits"] = int(data["credits"]) + total
 		data["total_cleared"] = int(data["total_cleared"]) + ids.size()
 		income_acc += float(total)
+		if src != 0:
+			machine_acc += float(total)
+		if best_rare >= 0:
+			_announce_rare(best_rare, p)
 		_check_progress()
-	return {"n": ids.size(), "credits": total, "rare": best_rare}
+	return {"n": ids.size(), "credits": total}
+
+func _announce_rare(t: int, p: Vector3) -> void:
+	sparks.global_position = p + Vector3(0.0, 0.2, 0.0)
+	sparks.restart()
+	sparks.emitting = true
+	_play("perfect", 0.0, 1.0)
+	_vibrate(120)
+	_update_vitrina()
+	hud.flash_text("¡Clavo %s descubierto! +10%% créditos" % str(NAIL_NAMES[t]), Color(1.0, 0.9, 0.4), 40)
+	_save()
 
 func _check_progress() -> void:
 	var cleared: int = int(data["total_cleared"])
@@ -610,11 +886,95 @@ func _check_progress() -> void:
 
 func _new_field() -> void:
 	data["field_level"] = int(data["field_level"]) + 1
+	data["fields_cleared"] = int(data["fields_cleared"]) + 1
 	data["field_seed"] = (randi() % 2000000000) + 1
 	data["alive"] = PackedByteArray()
+	data["colossus_hp"] = -2
 	_setup_field(false)
+	_spawn_colossus()
+	_update_minimap_cells()
 	hud.flash_text("¡Campo limpio! Llegó un campo más grande", Color(0.6, 1.0, 0.6), 44)
 	_play("milestone", 0.0, 1.0)
+	_save()
+
+# ---------------------------------------------------------------- jefe: Clavo Colosal
+
+func _spawn_colossus() -> void:
+	if colossus_node != null:
+		colossus_node.queue_free()
+		colossus_node = null
+	var level: int = int(data["field_level"])
+	colossus_max = 12 + 4 * level
+	var hp: int = int(data["colossus_hp"])
+	if hp == -2:
+		hp = colossus_max
+		data["colossus_hp"] = hp
+	if hp <= 0:
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(data["field_seed"]) ^ 7777
+	var a: float = rng.randf() * TAU
+	var r: float = field_radius * rng.randf_range(0.6, 0.9)
+	colossus_pos = Vector3(cos(a) * r, 0.0, sin(a) * r)
+	var n := Node3D.new()
+	n.position = colossus_pos
+	add_child(n)
+	var shaft_mat := _mat(Color(0.5, 0.2, 0.8), 0.3, 0.8)
+	shaft_mat.emission_enabled = true
+	shaft_mat.emission = Color(0.5, 0.2, 0.9)
+	shaft_mat.emission_energy_multiplier = 0.6
+	var body := Node3D.new()
+	body.rotation_degrees = Vector3(0.0, 0.0, 18.0)
+	n.add_child(body)
+	_add_cyl(body, 0.14, 2.4, Vector3(0.0, 1.2, 0.0), shaft_mat)
+	_add_cyl(body, 0.45, 0.12, Vector3(0.0, 2.46, 0.0), shaft_mat)
+	var beacon := MeshInstance3D.new()
+	var bc := CylinderMesh.new()
+	bc.top_radius = 0.3
+	bc.bottom_radius = 0.3
+	bc.height = 80.0
+	bc.radial_segments = 8
+	beacon.mesh = bc
+	var bm := StandardMaterial3D.new()
+	bm.albedo_color = Color(0.7, 0.3, 1.0, 0.22)
+	bm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	beacon.material_override = bm
+	beacon.position = Vector3(0.0, 40.0, 0.0)
+	beacon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	n.add_child(beacon)
+	colossus_node = n
+
+func _hit_colossus(p: Vector3) -> void:
+	if colossus_node == null:
+		return
+	var d: float = Vector2(p.x - colossus_pos.x, p.z - colossus_pos.z).length()
+	if d > _tool_radius() + 1.0:
+		return
+	var dmg: int = 1 + int(data["tool"])
+	var hp: int = int(data["colossus_hp"]) - dmg
+	sparks.global_position = colossus_pos + Vector3(0.0, 1.5, 0.0)
+	sparks.restart()
+	sparks.emitting = true
+	if hp <= 0:
+		_defeat_colossus()
+	else:
+		data["colossus_hp"] = hp
+		shake = maxf(shake, 0.7)
+		_play("perfect", -4.0, 0.7)
+		hud.popup_text("Colosal: %d%%" % int(100.0 * float(hp) / float(colossus_max)), Color(0.8, 0.4, 1.0), 38)
+
+func _defeat_colossus() -> void:
+	data["colossus_hp"] = -1
+	data["colossus_kills"] = int(data["colossus_kills"]) + 1
+	var reward: int = int(3000.0 * float(1 + int(data["field_level"])) * _credit_mult())
+	data["credits"] = int(data["credits"]) + reward
+	hud.flash_text("¡Clavo Colosal derrotado! +%s" % _fmt(float(reward)), Color(0.85, 0.5, 1.0), 46)
+	colossus_node.queue_free()
+	colossus_node = null
+	_play("milestone", 0.0, 0.9)
+	_vibrate(300)
+	shake = 1.5
 	_save()
 
 # ---------------------------------------------------------------- máquinas
@@ -690,7 +1050,7 @@ func _update_machines(delta: float) -> void:
 			if float(m["t"]) >= period:
 				m["t"] = 0.0
 				m["has"] = false
-				var res: Dictionary = _sink_area(tgt, _machine_radius())
+				var res: Dictionary = _sink_area(tgt, _machine_radius(), 1)
 				if int(res["n"]) > 0 and tick_cooldown <= 0.0:
 					tick_cooldown = 0.2
 					_play("weak", -14.0, randf_range(1.0, 1.3))
@@ -749,8 +1109,9 @@ func _touch_move(idx: int, pos: Vector2, rel: Vector2) -> void:
 		joy_vec = v / JOY_R
 		hud.set_joystick(true, joy_origin, joy_origin + v)
 	elif idx == look_id:
-		yaw -= deg_to_rad(rel.x * LOOK_SENS)
-		pitch = clampf(pitch - deg_to_rad(rel.y * LOOK_SENS), deg_to_rad(-80.0), deg_to_rad(50.0))
+		var sens: float = float(SENS_VALUES[int(data["sens"])])
+		yaw -= deg_to_rad(rel.x * sens)
+		pitch = clampf(pitch - deg_to_rad(rel.y * sens), deg_to_rad(-80.0), deg_to_rad(50.0))
 		_apply_look()
 
 func _reset_touch() -> void:
@@ -771,13 +1132,28 @@ func _process(delta: float) -> void:
 	t_global += delta
 	tick_cooldown = maxf(0.0, tick_cooldown - delta)
 	popup_cooldown = maxf(0.0, popup_cooldown - delta)
+
+	sky_ctl.update(delta, golden_t > 0.0)
+	data["time_of_day"] = sky_ctl.tod
+	_update_day_effects(delta)
+	_update_ambience(delta)
+
 	if state == State.PLAYING:
+		data["play_time"] = float(data["play_time"]) + delta
 		_move_player(delta)
 		var hold: bool = hit_id != -1 or Input.is_physical_key_pressed(KEY_SPACE)
 		if hold and not swinging:
 			_try_swing()
+		_update_magnet(delta)
+		_update_events(delta)
+		if combo > 0:
+			combo_timer -= delta
+			if combo_timer <= 0.0:
+				combo = 0
 	_update_machines(delta)
 	_update_ring()
+	if not swinging:
+		hammer.position = REST_POS + Vector3(sin(t_global * 1.2) * 0.005, sin(t_global * 1.6) * 0.01 + absf(sin(t_global * 9.0)) * 0.025 * walk_amount, 0.0)
 
 	if shake > 0.001:
 		cam.h_offset = randf_range(-1.0, 1.0) * shake * 0.05
@@ -790,16 +1166,66 @@ func _process(delta: float) -> void:
 	rate_timer += delta
 	if rate_timer >= 1.0:
 		rate = lerpf(rate, income_acc / rate_timer, 0.4)
+		mrate_s = lerpf(mrate_s, machine_acc / rate_timer, 0.1)
 		income_acc = 0.0
+		machine_acc = 0.0
 		rate_timer = 0.0
 	status_timer += delta
 	if status_timer >= 0.2:
 		status_timer = 0.0
+		_check_achievements()
+		_check_hints()
 		_refresh_status()
+	mm_dyn_timer += delta
+	if mm_dyn_timer >= 0.15:
+		mm_dyn_timer = 0.0
+		_update_minimap_dynamic()
+	mm_cells_timer -= delta
+	if mm_cells_timer <= 0.0:
+		mm_cells_timer = 3.0
+		_update_minimap_cells()
 	save_timer += delta
 	if save_timer >= 10.0:
 		save_timer = 0.0
 		_save()
+
+func _update_day_effects(delta: float) -> void:
+	var night: float = float(sky_ctl.night)
+	var rain: float = float(sky_ctl.rain)
+	glass_mat.emission_energy_multiplier = 0.4 + 2.2 * night
+	porch_light.light_energy = 1.8 * night
+	spot.light_energy = 2.5 * night
+	for l in deco_lights:
+		var ol: OmniLight3D = l
+		ol.light_energy = 0.3 + 1.4 * night
+	var cc: Color = Color(1.0, 1.0, 1.0).lerp(Color(0.12, 0.14, 0.22), night)
+	cc = cc.lerp(Color(0.5, 0.52, 0.56) * (1.0 - 0.8 * night), rain * 0.7)
+	cloud_mat.albedo_color = cc
+	clouds_root.rotation.y += delta * 0.01
+	rain_fx.emitting = rain > 0.05
+
+func _update_events(delta: float) -> void:
+	event_timer -= delta
+	if event_timer <= 0.0:
+		event_timer = randf_range(240.0, 480.0)
+		if golden_t <= 0.0:
+			golden_t = 30.0
+			hud.flash_text("¡Hora dorada! Créditos x2 por 30 s", Color(1.0, 0.85, 0.3), 46)
+			_play("milestone", -4.0, 1.1)
+	if golden_t > 0.0:
+		golden_t = maxf(0.0, golden_t - delta)
+
+func _update_magnet(delta: float) -> void:
+	var mr: float = float(MAGNET_R[int(data["magnet"])])
+	if mr <= 0.0:
+		return
+	magnet_timer += delta
+	if magnet_timer >= 0.3:
+		magnet_timer = 0.0
+		var res: Dictionary = _sink_area(Vector3(player.position.x, 0.0, player.position.z), mr, 2)
+		if int(res["n"]) > 0 and tick_cooldown <= 0.0:
+			tick_cooldown = 0.2
+			_play("weak", -16.0, 1.4)
 
 func _move_player(delta: float) -> void:
 	var move: Vector2 = joy_vec
@@ -813,16 +1239,20 @@ func _move_player(delta: float) -> void:
 		move.x += 1.0
 	if move.length() > 1.0:
 		move = move.normalized()
+	walk_amount = move.length()
 	var fwd: Vector3 = -player.global_transform.basis.z
 	var right: Vector3 = player.global_transform.basis.x
 	var dir: Vector3 = right * move.x + fwd * (-move.y)
 	player.position += dir * WALK_SPEED * delta
-	# límites del campo
+	if walk_amount > 0.1:
+		step_timer += delta * walk_amount
+		if step_timer >= 0.5:
+			step_timer = 0.0
+			_play("step", -14.0, randf_range(0.85, 1.2))
 	var flat := Vector2(player.position.x, player.position.z)
 	var maxr: float = field_radius + 6.0
 	if flat.length() > maxr:
 		flat = flat.normalized() * maxr
-	# colisión con la casa
 	var hx: float = 3.1
 	var hz: float = 2.6
 	if absf(flat.x) < hx and absf(flat.y) < hz:
@@ -840,7 +1270,7 @@ func _move_player(delta: float) -> void:
 			flat.y = sz * hz
 	player.position.x = flat.x
 	player.position.z = flat.y
-	cam.position.y = EYE_H + sin(t_global * 9.0) * 0.03 * move.length()
+	cam.position.y = EYE_H + sin(t_global * 9.0) * 0.03 * walk_amount
 
 func _aim_point() -> Vector3:
 	var from: Vector3 = cam.global_position
@@ -896,15 +1326,19 @@ func _swing_done() -> void:
 func _impact() -> void:
 	var p: Vector3 = _aim_point()
 	var r: float = _tool_radius()
-	var res: Dictionary = _sink_area(p, r)
+	var res: Dictionary = _sink_area(p, r, 0)
 	var n: int = int(res["n"])
-	var rare: int = int(res["rare"])
+	_hit_colossus(p)
 
 	dust.global_position = p + Vector3(0.0, 0.1, 0.0)
 	dust.emission_sphere_radius = maxf(0.2, r * 0.8)
 	dust.restart()
 	dust.emitting = true
 	if n > 0:
+		combo += 1
+		combo_timer = 2.0
+		if combo > int(data["best_combo"]):
+			data["best_combo"] = combo
 		shake = maxf(shake, 0.4 + minf(0.6, r * 0.12))
 		_play("hit", -2.0, randf_range(0.65, 0.8))
 		_vibrate(25)
@@ -915,21 +1349,70 @@ func _impact() -> void:
 		shake = maxf(shake, 0.15)
 		_play("weak", -4.0, 0.8)
 		_vibrate(8)
-	if rare >= 0:
-		_on_rare_found(rare, p)
-
 	var ft := create_tween()
 	ft.tween_property(cam, "fov", BASE_FOV - 3.0, 0.04)
 	ft.tween_property(cam, "fov", BASE_FOV, 0.1)
 
-func _on_rare_found(t: int, p: Vector3) -> void:
-	sparks.global_position = p + Vector3(0.0, 0.2, 0.0)
-	sparks.restart()
-	sparks.emitting = true
-	_play("perfect", 0.0, 1.0)
-	_vibrate(120)
-	hud.flash_text("¡Clavo %s descubierto! +10%% créditos" % str(NAIL_NAMES[t]), Color(1.0, 0.9, 0.4), 40)
-	_save()
+# ---------------------------------------------------------------- logros y ayudas
+
+func _ach_done(i: int) -> bool:
+	var cleared: int = int(data["total_cleared"])
+	var mask: int = int(data["found_mask"])
+	match i:
+		0:
+			return cleared >= 100
+		1:
+			return cleared >= 1000
+		2:
+			return cleared >= 10000
+		3:
+			return cleared >= 100000
+		4:
+			return (mask & 30) != 0
+		5:
+			return mask == 31
+		6:
+			return int(data["machines"]) >= 5
+		7:
+			return int(data["machines"]) >= 20
+		8:
+			return int(data["tool"]) >= TOOL_RADIUS.size() - 1
+		9:
+			return int(data["fields_cleared"]) >= 1
+		10:
+			return int(data["colossus_kills"]) >= 1
+		11:
+			return int(data["best_combo"]) >= 50
+		12:
+			return int(data["stars"]) >= 1
+	return false
+
+func _check_achievements() -> void:
+	var mask: int = int(data["ach_mask"])
+	for i in ACH_NAMES.size():
+		if (mask & (1 << i)) == 0 and _ach_done(i):
+			mask = mask | (1 << i)
+			data["ach_mask"] = mask
+			var reward: int = int(ACH_REWARD[i])
+			data["credits"] = int(data["credits"]) + reward
+			hud.flash_text("Logro: %s (+%s)" % [str(ACH_NAMES[i]), _fmt(float(reward))], Color(0.6, 1.0, 0.8), 42)
+			_play("milestone", -4.0, 1.2)
+			_save()
+
+func _check_hints() -> void:
+	if state != State.PLAYING:
+		return
+	var hints: int = int(data["hints"])
+	var credits: int = int(data["credits"])
+	if (hints & 1) == 0 and credits >= 40:
+		data["hints"] = hints | 1
+		hud.flash_text("¡Ya podés mejorar el martillo en TIENDA!", Color(0.8, 1.0, 0.8), 40)
+	elif (hints & 2) == 0 and credits >= 150 and (hints & 1) != 0:
+		data["hints"] = hints | 2
+		hud.flash_text("Probá comprar una máquina: clava por vos", Color(0.8, 1.0, 0.8), 40)
+	elif (hints & 4) == 0 and colossus_node != null and (hints & 2) != 0:
+		data["hints"] = hints | 4
+		hud.flash_text("Hay un Clavo Colosal: buscá el rayo violeta", Color(0.85, 0.5, 1.0), 40)
 
 # ---------------------------------------------------------------- tienda
 
@@ -946,6 +1429,10 @@ func _fmt(n: float) -> String:
 	if i == 0:
 		return str(int(n))
 	return "%.2f%s" % [v, str(units[i])]
+
+func _fmt_time(secs: float) -> String:
+	var s: int = int(secs)
+	return "%dh %02dm" % [int(float(s) / 3600.0), int(float(s % 3600) / 60.0)]
 
 func _shop_items() -> Array:
 	var items: Array = []
@@ -974,11 +1461,26 @@ func _shop_items() -> Array:
 		items.append({"id": "motor", "text": "Motores de máquinas Nv%d - %s créditos" % [motor + 1, _fmt(float(c4))], "enabled": credits >= c4})
 	else:
 		items.append({"id": "none", "text": "Motores al máximo", "enabled": false})
+	var mag: int = int(data["magnet"])
+	if mag < MAGNET_COST.size():
+		var c5: int = int(MAGNET_COST[mag])
+		items.append({"id": "magnet", "text": "Imán de clavos Nv%d (radio %.1f m) - %s créditos" % [mag + 1, float(MAGNET_R[mag + 1]), _fmt(float(c5))], "enabled": credits >= c5})
+	else:
+		items.append({"id": "none", "text": "Imán al máximo", "enabled": false})
+	var need: int = 2 + int(data["stars"])
+	var lvl: int = int(data["field_level"])
+	var rtext: String = "Renacer: +25%% créditos para siempre (limpiá %d campos, llevás %d)" % [need, lvl]
+	if rebirth_confirm:
+		rtext = "¿SEGURO? Reinicia créditos, herramientas y máquinas. Tocá de nuevo para renacer"
+	items.append({"id": "rebirth", "text": rtext, "enabled": lvl >= need})
 	return items
 
 func _shop_info() -> String:
 	var mask: int = int(data["found_mask"])
-	var s: String = "Créditos: %s\nHerramienta: %s   Máquinas: %d\n\nVitrina de clavos (cada raro suma +10%%):\n" % [_fmt(float(int(data["credits"]))), str(TOOL_NAMES[int(data["tool"])]), int(data["machines"])]
+	var stars: int = int(data["stars"])
+	var s: String = "Créditos: %s   Estrellas: %d (+%d%%)\nHerramienta: %s   Máquinas: %d   Imán: Nv%d\n" % [_fmt(float(int(data["credits"]))), stars, stars * 25, str(TOOL_NAMES[int(data["tool"])]), int(data["machines"]), int(data["magnet"])]
+	s += "Clavos clavados: %d   Campos limpios: %d   Combo máx: %d   Colosales: %d\nTiempo jugado: %s\n\n" % [int(data["total_cleared"]), int(data["fields_cleared"]), int(data["best_combo"]), int(data["colossus_kills"]), _fmt_time(float(data["play_time"]))]
+	s += "Vitrina de clavos (cada raro suma +10%%):\n"
 	for t in 5:
 		var mark: String = "[ ]"
 		var nm: String = "???"
@@ -992,12 +1494,20 @@ func _shop_info() -> String:
 		if bool(deco_built[i]):
 			m2 = "[x]"
 		s += "%s %s (%d clavos)    " % [m2, str(DECO_NAMES[i]), int(DECO_AT[i])]
+	s += "\n\nLogros:\n"
+	var amask: int = int(data["ach_mask"])
+	for i in ACH_NAMES.size():
+		var m3: String = "[ ]"
+		if (amask & (1 << i)) != 0:
+			m3 = "[x]"
+		s += "%s %s\n" % [m3, str(ACH_NAMES[i])]
 	return s
 
 func _on_shop_open() -> void:
 	if state != State.PLAYING:
 		return
 	state = State.SHOP
+	rebirth_confirm = false
 	_reset_touch()
 	hud.open_shop(_shop_items(), _shop_info())
 
@@ -1009,6 +1519,8 @@ func _on_shop_close() -> void:
 func _on_shop_buy(id: String) -> void:
 	var credits: int = int(data["credits"])
 	var bought: bool = false
+	if id != "rebirth":
+		rebirth_confirm = false
 	match id:
 		"tool":
 			var lvl: int = int(data["tool"])
@@ -1044,23 +1556,111 @@ func _on_shop_buy(id: String) -> void:
 					data["credits"] = credits - c4
 					data["motor"] = lvl3 + 1
 					bought = true
+		"magnet":
+			var lvl4: int = int(data["magnet"])
+			if lvl4 < MAGNET_COST.size():
+				var c5: int = int(MAGNET_COST[lvl4])
+				if credits >= c5:
+					data["credits"] = credits - c5
+					data["magnet"] = lvl4 + 1
+					bought = true
+		"rebirth":
+			var need: int = 2 + int(data["stars"])
+			if int(data["field_level"]) >= need:
+				if rebirth_confirm:
+					_rebirth()
+					bought = true
+				else:
+					rebirth_confirm = true
+					hud.refresh_shop(_shop_items(), _shop_info())
+					return
 	if bought:
 		_play("buy", 0.0, 1.0)
 		_save()
 		hud.refresh_shop(_shop_items(), _shop_info())
 		_refresh_status()
 
+func _rebirth() -> void:
+	rebirth_confirm = false
+	for m in machines:
+		var nd: Node3D = m["node"]
+		nd.queue_free()
+	machines.clear()
+	data["stars"] = int(data["stars"]) + 1
+	data["credits"] = 0
+	data["tool"] = 0
+	data["arm"] = 0
+	data["machines"] = 0
+	data["motor"] = 0
+	data["magnet"] = 0
+	data["field_level"] = 0
+	data["field_seed"] = (randi() % 2000000000) + 1
+	data["alive"] = PackedByteArray()
+	data["colossus_hp"] = -2
+	_apply_hammer_skin()
+	_setup_field(false)
+	_spawn_colossus()
+	_update_minimap_cells()
+	player.position = Vector3(0.0, 0.0, 7.0)
+	combo = 0
+	hud.flash_text("¡Renaciste! Estrellas: %d (+%d%% créditos)" % [int(data["stars"]), int(data["stars"]) * 25], Color(1.0, 0.9, 0.4), 46)
+	_play("milestone", 0.0, 0.9)
+	_vibrate(250)
+
 func _on_toggle_sound() -> void:
 	data["sound"] = not bool(data["sound"])
-	hud.set_toggle_labels(bool(data["sound"]), bool(data["vibrate"]))
+	_update_toggle_labels()
 	_save()
 
 func _on_toggle_vibrate() -> void:
 	data["vibrate"] = not bool(data["vibrate"])
-	hud.set_toggle_labels(bool(data["sound"]), bool(data["vibrate"]))
+	_update_toggle_labels()
 	_save()
 
-# ---------------------------------------------------------------- estado y guardado
+func _on_toggle_music() -> void:
+	data["music"] = not bool(data["music"])
+	_update_toggle_labels()
+	_save()
+
+func _on_cycle_sens() -> void:
+	data["sens"] = (int(data["sens"]) + 1) % 3
+	_update_toggle_labels()
+	_save()
+
+func _on_toggle_quality() -> void:
+	if int(data["quality"]) == 1:
+		data["quality"] = 0
+	else:
+		data["quality"] = 1
+	_apply_quality()
+	_update_toggle_labels()
+	_save()
+
+# ---------------------------------------------------------------- estado, minimapa y guardado
+
+func _update_minimap_cells() -> void:
+	var extent: float = field_radius + 6.0
+	var counts := PackedInt32Array()
+	counts.resize(MM_N * MM_N)
+	var cell_size: float = extent * 2.0 / float(MM_N)
+	for i in field_n:
+		if alive[i] == 1:
+			var cx: int = clampi(int((npos[i].x + extent) / cell_size), 0, MM_N - 1)
+			var cz: int = clampi(int((npos[i].y + extent) / cell_size), 0, MM_N - 1)
+			counts[cz * MM_N + cx] += 1
+	var out := PackedByteArray()
+	out.resize(MM_N * MM_N)
+	var denom: float = maxf(6.0, 1.6 * cell_size * cell_size)
+	for k in counts.size():
+		out[k] = clampi(int(float(counts[k]) / denom * 255.0), 0, 255)
+	hud.set_minimap_cells(out, MM_N, extent)
+
+func _update_minimap_dynamic() -> void:
+	var pts := PackedVector2Array()
+	for m in machines:
+		var nd: Node3D = m["node"]
+		pts.append(Vector2(nd.position.x, nd.position.z))
+	hud.set_minimap_dynamic(Vector2(player.position.x, player.position.z), yaw, pts, Vector2(colossus_pos.x, colossus_pos.z), colossus_node != null)
 
 func _refresh_status() -> void:
 	var credits_text: String = "Créditos: %s" % _fmt(float(int(data["credits"])))
@@ -1071,14 +1671,29 @@ func _refresh_status() -> void:
 	var field_text: String = "Campo %d: %d%%" % [int(data["field_level"]) + 1, int(pct)]
 	var boost_text: String = ""
 	if _boost() > 1.0:
-		boost_text = "Bonus de clavos raros: +%d%%" % int(round((_boost() - 1.0) * 100.0))
-	hud.set_status(credits_text, rate_text, field_text, pct, boost_text)
+		boost_text = "Raros +%d%%" % int(round((_boost() - 1.0) * 100.0))
+	var stars: int = int(data["stars"])
+	if stars > 0:
+		if boost_text != "":
+			boost_text += "   "
+		boost_text += "Estrellas +%d%%" % (stars * 25)
+	var combo_text: String = ""
+	if combo >= 3:
+		combo_text = "Combo x%d (+%d%%)" % [combo, mini(combo, 50) * 2]
+	var ev: String = str(sky_ctl.hour_text())
+	if float(sky_ctl.rain) > 0.3:
+		ev += "  Lluvia"
+	if golden_t > 0.0:
+		ev += "  HORA DORADA x2 (%ds)" % int(golden_t)
+	hud.set_status(credits_text, rate_text, field_text, pct, boost_text, combo_text, ev)
 
 func _save() -> void:
 	data["alive"] = alive
 	data["px"] = player.position.x
 	data["pz"] = player.position.z
 	data["yaw"] = yaw
+	data["mrate"] = mrate_s
+	data["last_time"] = int(Time.get_unix_time_from_system())
 	SaveData.save_data(data)
 
 func _notification(what: int) -> void:
