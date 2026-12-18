@@ -14,6 +14,7 @@ var weather_timer: float = 120.0
 var day: float = 1.0
 var night: float = 0.0
 var warm: float = 0.0
+var _col_t: float = 0.0
 
 func setup(p_sun: DirectionalLight3D, p_moon: DirectionalLight3D, p_sky_mat: ProceduralSkyMaterial, p_env: Environment, start_tod: float) -> void:
 	sun = p_sun
@@ -30,6 +31,7 @@ func hour_text() -> String:
 	return "%02d:%02d" % [hh, mm]
 
 func update(delta: float, golden: bool) -> void:
+	_col_t -= delta
 	tod = fposmod(tod + delta / DAY_LEN, 1.0)
 	weather_timer -= delta
 	if weather_timer <= 0.0:
@@ -57,16 +59,19 @@ func update(delta: float, golden: bool) -> void:
 	sun.light_energy = energy
 	moon.light_energy = night * 0.18 * (1.0 - 0.5 * rain)
 
-	var top: Color = Color(0.02, 0.03, 0.1).lerp(Color(0.3, 0.5, 0.85), day)
-	var hor: Color = Color(0.05, 0.06, 0.14).lerp(Color(0.75, 0.85, 0.95), day)
-	hor = hor.lerp(Color(1.0, 0.55, 0.3), warm * 0.7 * (1.0 - rain))
-	var gray: Color = Color(0.45, 0.48, 0.52) * (0.15 + 0.85 * day)
-	top = top.lerp(gray, rain * 0.7)
-	hor = hor.lerp(gray, rain * 0.7)
-	sky_mat.sky_top_color = top
-	sky_mat.sky_horizon_color = hor
-	sky_mat.ground_horizon_color = hor
-	sky_mat.ground_bottom_color = Color(0.05, 0.07, 0.05).lerp(Color(0.4, 0.5, 0.4), day)
-	env.ambient_light_energy = lerpf(0.18, 0.9, day) * (1.0 - 0.3 * rain)
-	env.fog_light_color = hor
-	env.fog_density = lerpf(0.0035, 0.011, rain) + 0.003 * night
+	if _col_t <= 0.0:
+		_col_t = 0.5
+		var top: Color = Color(0.02, 0.03, 0.1).lerp(Color(0.3, 0.5, 0.85), day)
+		var hor: Color = Color(0.05, 0.06, 0.14).lerp(Color(0.75, 0.85, 0.95), day)
+		hor = hor.lerp(Color(1.0, 0.55, 0.3), warm * 0.7 * (1.0 - rain))
+		var gray: Color = Color(0.45, 0.48, 0.52) * (0.15 + 0.85 * day)
+		top = top.lerp(gray, rain * 0.7)
+		hor = hor.lerp(gray, rain * 0.7)
+		sky_mat.sky_top_color = top
+		sky_mat.sky_horizon_color = hor
+		sky_mat.ground_horizon_color = hor
+		sky_mat.ground_bottom_color = Color(0.05, 0.07, 0.05).lerp(Color(0.4, 0.5, 0.4), day)
+		env.ambient_light_color = top.lerp(hor, 0.5)
+		env.ambient_light_energy = lerpf(0.18, 0.9, day) * (1.0 - 0.3 * rain)
+		env.fog_light_color = hor
+		env.fog_density = lerpf(0.0035, 0.011, rain) + 0.003 * night

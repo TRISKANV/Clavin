@@ -356,12 +356,12 @@ func set_minimap_dynamic(player_pos: Vector2, yaw: float, machines: PackedVector
 	mm_has_col = has_col
 	mm.queue_redraw()
 
-func set_toggle_labels(sound_on: bool, vibrate_on: bool, music_on: bool, sens_name: String, quality_high: bool) -> void:
+func set_toggle_labels(sound_on: bool, vibrate_on: bool, music_on: bool, sens_name: String, quality_text: String) -> void:
 	btn_sound.text = "Sonido: SI" if sound_on else "Sonido: NO"
 	btn_vibrate.text = "Vibración: SI" if vibrate_on else "Vibración: NO"
 	btn_music.text = "Música: SI" if music_on else "Música: NO"
 	btn_sens.text = "Sensibilidad de cámara: %s" % sens_name
-	btn_quality.text = "Gráficos: altos" if quality_high else "Gráficos: bajos (más fluido)"
+	btn_quality.text = "Gráficos: %s" % quality_text
 
 func flash_text(text: String, color: Color, font_size: int = 52) -> void:
 	flash_label.text = text

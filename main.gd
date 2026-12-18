@@ -19,6 +19,8 @@ const WIND_POS := Vector3(0.45, -0.55, -0.7)
 const STRIKE_POS := Vector3(0.0, -0.5, -0.3)
 const REST_ROT: float = -18.0
 const MM_N: int = 24
+const CHUNK: float = 12.0
+const NORMAL_PALETTE: Array = [Color(0.62, 0.66, 0.74), Color(0.48, 0.46, 0.5), Color(0.9, 0.55, 0.3), Color(0.68, 0.4, 0.26), Color(0.55, 0.6, 0.68)]
 const ROLLER_PATH: String = "res://assets/road_roller.glb"
 const ROLLER_SCALE: float = 1.6
 const ROLLER_YAW: float = -90.0
@@ -97,6 +99,19 @@ var grid: Dictionary = {}
 var machines: Array = []
 var roller_scene: PackedScene = null
 var nature_extra: Array = []
+var nails_root: Node3D
+var nail_material: StandardMaterial3D
+var chunk_mms: Array = []
+var nail_chunk: PackedInt32Array = PackedInt32Array()
+var nail_local: PackedInt32Array = PackedInt32Array()
+var mm_counts: PackedInt32Array = PackedInt32Array()
+var mm_cell_of: PackedInt32Array = PackedInt32Array()
+var gfx_level: int = 1
+var fps_timer: float = 0.0
+var fps_warm: float = 0.0
+var low_count: int = 0
+var high_count: int = 0
+var auto_lowered: bool = false
 var deco_built: Array = [false, false, false, false, false]
 var deco_lights: Array = []
 var colossus_node: Node3D
@@ -350,7 +365,9 @@ func _build_world() -> void:
 	var e := Environment.new()
 	e.background_mode = Environment.BG_SKY
 	e.sky = sky_res
-	e.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	e.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+	sky_res.set("radiance_size", 0)
 	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	e.fog_enabled = true
 	var we := WorldEnvironment.new()
@@ -906,43 +923,164 @@ func _make_particles(col: Color, amount: int, speed: float, size: float, grav: f
 	add_child(p)
 	return p
 
+func _gfx_text() -> String:
+	var mode: int = int(data["gfx_mode"])
+	var names: Array = ["bajos", "medios", "altos"]
+	if mode == 3:
+		return "automáticos (%s)" % str(names[gfx_level])
+	return str(names[mode])
+
 func _apply_quality() -> void:
-	var q: int = int(data["quality"])
-	var high: bool = q == 1
-	sun.shadow_enabled = high
+	var mode: int = int(data["gfx_mode"])
+	if mode != 3:
+		gfx_level = mode
+	var vp: Viewport = get_viewport()
+	match gfx_level:
+		2:
+			sun.shadow_enabled = true
+			vp.msaa_3d = Viewport.MSAA_2X
+			vp.scaling_3d_scale = 1.0
+		1:
+			sun.shadow_enabled = true
+			vp.msaa_3d = Viewport.MSAA_DISABLED
+			vp.scaling_3d_scale = 0.85
+		_:
+			sun.shadow_enabled = false
+			vp.msaa_3d = Viewport.MSAA_DISABLED
+			vp.scaling_3d_scale = 0.7
 	if grass_mi != null:
-		grass_mi.visible = high
+		grass_mi.visible = gfx_level >= 1
 	if flowers_mi != null:
-		flowers_mi.visible = high
+		flowers_mi.visible = gfx_level >= 1
 	for nd in nature_extra:
 		var n3: Node3D = nd
-		n3.visible = high
-	if high:
-		get_viewport().msaa_3d = Viewport.MSAA_2X
+		n3.visible = gfx_level >= 2
+
+func _auto_quality(delta: float) -> void:
+	if state != State.PLAYING or int(data["gfx_mode"]) != 3:
+		return
+	fps_timer += delta
+	if fps_timer < 1.0:
+		return
+	fps_timer = 0.0
+	fps_warm += 1.0
+	if fps_warm < 6.0:
+		return
+	var fps: float = float(Engine.get_frames_per_second())
+	if fps < 30.0:
+		low_count += 1
+		high_count = 0
+	elif fps >= 56.0:
+		high_count += 1
+		low_count = 0
 	else:
-		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
+		low_count = 0
+		high_count = 0
+	if low_count >= 4 and gfx_level > 0:
+		gfx_level -= 1
+		low_count = 0
+		auto_lowered = true
+		_apply_quality()
+		_update_toggle_labels()
+		hud.flash_text("Gráficos ajustados para que corra más fluido", Color(0.8, 1.0, 0.8), 36)
+	elif high_count >= 25 and gfx_level < 2 and not auto_lowered:
+		gfx_level += 1
+		high_count = 0
+		_apply_quality()
+		_update_toggle_labels()
 
 func _update_toggle_labels() -> void:
-	hud.set_toggle_labels(bool(data["sound"]), bool(data["vibrate"]), bool(data["music"]), str(SENS_NAMES[int(data["sens"])]), int(data["quality"]) == 1)
+	hud.set_toggle_labels(bool(data["sound"]), bool(data["vibrate"]), bool(data["music"]), str(SENS_NAMES[int(data["sens"])]), _gfx_text())
 
 # ---------------------------------------------------------------- campo de clavos
 
+func _add_tri_oriented(st: SurfaceTool, p0: Vector3, p1: Vector3, p2: Vector3, n0: Vector3, n1: Vector3, n2: Vector3, c0: Color, c1: Color, c2: Color) -> void:
+	var cr: Vector3 = (p1 - p0).cross(p2 - p0)
+	var q1: Vector3 = p1
+	var q2: Vector3 = p2
+	var m1: Vector3 = n1
+	var m2: Vector3 = n2
+	var k1: Color = c1
+	var k2: Color = c2
+	if cr.dot(n0 + n1 + n2) > 0.0:
+		q1 = p2
+		q2 = p1
+		m1 = n2
+		m2 = n1
+		k1 = c2
+		k2 = c1
+	st.set_color(c0)
+	st.set_normal(n0)
+	st.add_vertex(p0)
+	st.set_color(k1)
+	st.set_normal(m1)
+	st.add_vertex(q1)
+	st.set_color(k2)
+	st.set_normal(m2)
+	st.add_vertex(q2)
+
 func _make_nail_mesh() -> ArrayMesh:
-	var shaft := CylinderMesh.new()
-	shaft.top_radius = 0.018
-	shaft.bottom_radius = 0.018
-	shaft.height = 0.32
-	shaft.radial_segments = 5
-	shaft.rings = 1
-	var head := CylinderMesh.new()
-	head.top_radius = 0.06
-	head.bottom_radius = 0.06
-	head.height = 0.02
-	head.radial_segments = 6
-	head.rings = 1
+	# Clavo torcido y grueso: tramo recto, codo, tramo doblado y cabeza redonda
+	var segs: int = 5
+	var bend: float = 0.55
+	var up := Vector3(0.0, 1.0, 0.0)
+	var d2 := Vector3(0.0, cos(bend), sin(bend))
+	var mid: Vector3 = (up + d2).normalized()
+	var p1 := Vector3(0.0, 0.2, 0.0)
+	var p2: Vector3 = p1 + d2 * 0.22
+	var pts: Array = [Vector3.ZERO, p1, p2, p2, p2 + d2 * 0.03]
+	var dirs: Array = [up, mid, d2, d2, d2]
+	var radii: Array = [0.026, 0.026, 0.022, 0.072, 0.072]
+	var white := Color(1.0, 1.0, 1.0)
+	var cols: Array = [Color(0.6, 0.4, 0.28), Color(0.78, 0.72, 0.7), Color(0.95, 0.95, 0.97), white, white]
+	var ring_p: Array = []
+	var ring_n: Array = []
+	for k in 5:
+		var dir: Vector3 = dirs[k]
+		var pk: Vector3 = pts[k]
+		var u: Vector3 = dir.cross(Vector3.RIGHT).normalized()
+		var v: Vector3 = dir.cross(u).normalized()
+		var rp := PackedVector3Array()
+		var rn := PackedVector3Array()
+		for j in segs:
+			var ang: float = TAU * float(j) / float(segs)
+			var off: Vector3 = u * cos(ang) + v * sin(ang)
+			rp.append(pk + off * float(radii[k]))
+			rn.append(off)
+		ring_p.append(rp)
+		ring_n.append(rn)
 	var st := SurfaceTool.new()
-	st.append_from(shaft, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.16, 0.0)))
-	st.append_from(head, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.33, 0.0)))
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for k in 4:
+		var pa: PackedVector3Array = ring_p[k]
+		var pb: PackedVector3Array = ring_p[k + 1]
+		var na: PackedVector3Array = ring_n[k]
+		var nb: PackedVector3Array = ring_n[k + 1]
+		var ca: Color = cols[k]
+		var cb: Color = cols[k + 1]
+		var shoulder: bool = k == 2
+		for j in segs:
+			var j2: int = (j + 1) % segs
+			var va: Vector3 = pa[j]
+			var vb: Vector3 = pa[j2]
+			var vc: Vector3 = pb[j]
+			var vd: Vector3 = pb[j2]
+			var n_a: Vector3 = na[j]
+			var n_b: Vector3 = na[j2]
+			var n_c: Vector3 = nb[j]
+			var n_d: Vector3 = nb[j2]
+			if shoulder:
+				n_a = -d2
+				n_b = -d2
+				n_c = -d2
+				n_d = -d2
+			_add_tri_oriented(st, va, vc, vb, n_a, n_c, n_b, ca, cb, ca)
+			_add_tri_oriented(st, vb, vc, vd, n_b, n_c, n_d, ca, cb, cb)
+	var top_c: Vector3 = pts[4]
+	var rp4: PackedVector3Array = ring_p[4]
+	for j in segs:
+		var j3: int = (j + 1) % segs
+		_add_tri_oriented(st, top_c, rp4[j], rp4[j3], d2, d2, d2, white, white, white)
 	var mesh: ArrayMesh = st.commit()
 	return mesh
 
@@ -959,13 +1097,23 @@ func _setup_field(first: bool) -> void:
 	ntype.resize(n)
 	alive = PackedByteArray()
 	alive.resize(n)
+	nail_chunk = PackedInt32Array()
+	nail_chunk.resize(n)
+	nail_local = PackedInt32Array()
+	nail_local.resize(n)
+	mm_cell_of = PackedInt32Array()
+	mm_cell_of.resize(n)
+	mm_counts = PackedInt32Array()
+	mm_counts.resize(MM_N * MM_N)
 	grid.clear()
-
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.use_colors = true
-	mm.mesh = nail_mesh
-	mm.instance_count = n
+	var bases: Array = []
+	var cols := PackedColorArray()
+	cols.resize(n)
+	var chunk_ids: Dictionary = {}
+	var chunk_counts := PackedInt32Array()
+	var chunk_centers := PackedVector2Array()
+	var extent: float = field_radius + 6.0
+	var cell_size: float = extent * 2.0 / float(MM_N)
 
 	for i in n:
 		var a: float = rng.randf() * TAU
@@ -982,18 +1130,19 @@ func _setup_field(first: bool) -> void:
 			t = 2
 		elif roll < 0.0845 * rmul:
 			t = 1
-		var tilt: float = rng.randf_range(0.35, 1.1)
+		var tilt: float = rng.randf_range(0.0, 0.35)
 		var yw: float = rng.randf() * TAU
-		var sc: float = float(NAIL_SCALE[t])
-		var b: Basis = Basis(Vector3.UP, yw) * Basis(Vector3.RIGHT, tilt)
-		b = b.scaled(Vector3.ONE * sc)
-		mm.set_instance_transform(i, Transform3D(b, Vector3(pos.x, 0.0, pos.y)))
+		var sc: float = float(NAIL_SCALE[t]) * rng.randf_range(0.85, 1.25)
+		var hgt: float = rng.randf_range(0.8, 1.35)
+		var b: Basis = Basis(Vector3.UP, yw) * Basis(Vector3.RIGHT, tilt) * Basis.from_scale(Vector3(sc, sc * hgt, sc))
+		bases.append(b)
 		var col: Color = NAIL_COLORS[t]
 		if t == 4:
-			col = Color.from_hsv(rng.randf(), 0.8, 1.0)
+			col = Color.from_hsv(rng.randf(), 0.75, 1.0)
 		elif t == 0:
-			col = col.darkened(rng.randf_range(0.0, 0.3))
-		mm.set_instance_color(i, col)
+			col = NORMAL_PALETTE[rng.randi() % NORMAL_PALETTE.size()]
+			col = col.darkened(rng.randf_range(0.0, 0.2))
+		cols[i] = col
 		npos[i] = pos
 		ntype[i] = t
 		alive[i] = 1
@@ -1001,21 +1150,60 @@ func _setup_field(first: bool) -> void:
 		if not grid.has(key):
 			grid[key] = []
 		grid[key].append(i)
+		# trozo (chunk) de la grilla de dibujo
+		var ck := Vector2i(floori(pos.x / CHUNK), floori(pos.y / CHUNK))
+		var cidx: int = 0
+		if chunk_ids.has(ck):
+			cidx = chunk_ids[ck]
+		else:
+			cidx = chunk_counts.size()
+			chunk_ids[ck] = cidx
+			chunk_counts.append(0)
+			chunk_centers.append(Vector2((float(ck.x) + 0.5) * CHUNK, (float(ck.y) + 0.5) * CHUNK))
+		nail_chunk[i] = cidx
+		nail_local[i] = chunk_counts[cidx]
+		chunk_counts[cidx] += 1
+		# celda del minimapa
+		var mcx: int = clampi(int((pos.x + extent) / cell_size), 0, MM_N - 1)
+		var mcz: int = clampi(int((pos.y + extent) / cell_size), 0, MM_N - 1)
+		mm_cell_of[i] = mcz * MM_N + mcx
+		mm_counts[mcz * MM_N + mcx] += 1
 
-	if nail_mi == null:
-		nail_mi = MultiMeshInstance3D.new()
-		var nm := StandardMaterial3D.new()
-		nm.vertex_color_use_as_albedo = true
-		nm.metallic = 0.6
-		nm.roughness = 0.45
-		nail_mi.material_override = nm
-		nail_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(nail_mi)
-	nail_mi.multimesh = mm
+	if nail_material == null:
+		nail_material = StandardMaterial3D.new()
+		nail_material.vertex_color_use_as_albedo = true
+		nail_material.roughness = 0.5
+		nail_material.metallic = 0.0
+	if nails_root != null:
+		nails_root.queue_free()
+	nails_root = Node3D.new()
+	add_child(nails_root)
+	chunk_mms = []
+	for c in chunk_counts.size():
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.mesh = nail_mesh
+		mm.instance_count = chunk_counts[c]
+		var mi := MultiMeshInstance3D.new()
+		mi.multimesh = mm
+		mi.material_override = nail_material
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visibility_range_end = 95.0
+		mi.position = Vector3(chunk_centers[c].x, 0.0, chunk_centers[c].y)
+		nails_root.add_child(mi)
+		chunk_mms.append(mm)
+	for i in n:
+		var c2: int = nail_chunk[i]
+		var mm2: MultiMesh = chunk_mms[c2]
+		var bb: Basis = bases[i]
+		var local := Vector3(npos[i].x - chunk_centers[c2].x, 0.0, npos[i].y - chunk_centers[c2].y)
+		mm2.set_instance_transform(nail_local[i], Transform3D(bb, local))
+		mm2.set_instance_color(nail_local[i], cols[i])
 
 	alive_count = n
 	if first:
-		var saved: PackedByteArray = data["alive"]
+		var saved: PackedByteArray = _load_alive(n)
 		if saved.size() == n:
 			for i in n:
 				if saved[i] == 0:
@@ -1026,8 +1214,10 @@ func _setup_field(first: bool) -> void:
 func _hide_nail(i: int) -> void:
 	if alive[i] == 1:
 		alive_count -= 1
+		mm_counts[mm_cell_of[i]] -= 1
 	alive[i] = 0
-	nail_mi.multimesh.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ZERO), Vector3.ZERO))
+	var mm: MultiMesh = chunk_mms[nail_chunk[i]]
+	mm.set_instance_transform(nail_local[i], Transform3D(Basis.from_scale(Vector3.ZERO), Vector3.ZERO))
 
 func _nails_in_radius(p: Vector3, r: float) -> Array[int]:
 	var out: Array[int] = []
@@ -1396,6 +1586,7 @@ func _process(delta: float) -> void:
 			combo_timer -= delta
 			if combo_timer <= 0.0:
 				combo = 0
+	_auto_quality(delta)
 	_update_machines(delta)
 	_update_ring()
 	if not swinging:
@@ -1423,15 +1614,15 @@ func _process(delta: float) -> void:
 		_check_hints()
 		_refresh_status()
 	mm_dyn_timer += delta
-	if mm_dyn_timer >= 0.15:
+	if mm_dyn_timer >= 0.3:
 		mm_dyn_timer = 0.0
 		_update_minimap_dynamic()
 	mm_cells_timer -= delta
 	if mm_cells_timer <= 0.0:
-		mm_cells_timer = 3.0
+		mm_cells_timer = 1.5
 		_update_minimap_cells()
 	save_timer += delta
-	if save_timer >= 10.0:
+	if save_timer >= 25.0:
 		save_timer = 0.0
 		_save()
 
@@ -1874,10 +2065,15 @@ func _on_cycle_sens() -> void:
 	_save()
 
 func _on_toggle_quality() -> void:
-	if int(data["quality"]) == 1:
-		data["quality"] = 0
+	var m: int = int(data["gfx_mode"])
+	if m > 0:
+		data["gfx_mode"] = m - 1
 	else:
-		data["quality"] = 1
+		data["gfx_mode"] = 3
+		gfx_level = 1
+		auto_lowered = false
+		low_count = 0
+		high_count = 0
 	_apply_quality()
 	_update_toggle_labels()
 	_save()
@@ -1886,19 +2082,12 @@ func _on_toggle_quality() -> void:
 
 func _update_minimap_cells() -> void:
 	var extent: float = field_radius + 6.0
-	var counts := PackedInt32Array()
-	counts.resize(MM_N * MM_N)
 	var cell_size: float = extent * 2.0 / float(MM_N)
-	for i in field_n:
-		if alive[i] == 1:
-			var cx: int = clampi(int((npos[i].x + extent) / cell_size), 0, MM_N - 1)
-			var cz: int = clampi(int((npos[i].y + extent) / cell_size), 0, MM_N - 1)
-			counts[cz * MM_N + cx] += 1
 	var out := PackedByteArray()
 	out.resize(MM_N * MM_N)
 	var denom: float = maxf(6.0, 1.6 * cell_size * cell_size)
-	for k in counts.size():
-		out[k] = clampi(int(float(counts[k]) / denom * 255.0), 0, 255)
+	for k in mm_counts.size():
+		out[k] = clampi(int(float(mm_counts[k]) / denom * 255.0), 0, 255)
 	hud.set_minimap_cells(out, MM_N, extent)
 
 func _update_minimap_dynamic() -> void:
@@ -1933,8 +2122,20 @@ func _refresh_status() -> void:
 		ev += "  HORA DORADA x2 (%ds)" % int(golden_t)
 	hud.set_status(credits_text, rate_text, field_text, pct, boost_text, combo_text, ev)
 
+func _load_alive(n: int) -> PackedByteArray:
+	var z: String = str(data["alive_z"])
+	if z != "":
+		var raw: PackedByteArray = Marshalls.base64_to_raw(z)
+		var dec: PackedByteArray = raw.decompress(n, FileAccess.COMPRESSION_DEFLATE)
+		if dec.size() == n:
+			return dec
+		return PackedByteArray()
+	var old: PackedByteArray = data["alive"]
+	return old
+
 func _save() -> void:
-	data["alive"] = alive
+	data["alive"] = PackedByteArray()
+	data["alive_z"] = Marshalls.raw_to_base64(alive.compress(FileAccess.COMPRESSION_DEFLATE))
 	data["px"] = player.position.x
 	data["pz"] = player.position.z
 	data["yaw"] = yaw

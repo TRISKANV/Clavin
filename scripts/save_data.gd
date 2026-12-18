@@ -16,6 +16,8 @@ static func defaults() -> Dictionary:
 		"fields_cleared": 0,
 		"field_seed": 0,
 		"alive": PackedByteArray(),
+		"alive_z": "",
+		"gfx_mode": 3,
 		"px": 0.0,
 		"pz": 7.0,
 		"yaw": 3.14159,
