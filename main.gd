@@ -20,6 +20,13 @@ const STRIKE_POS := Vector3(0.0, -0.5, -0.3)
 const REST_ROT: float = -18.0
 const MM_N: int = 24
 const CHUNK: float = 12.0
+const MASK_RES: int = 256
+const MAX_DRONES: int = 10
+const GROUND_SHADER: String = "shader_type spatial;\nuniform sampler2D grass_tex : source_color, filter_linear_mipmap, repeat_enable;\nuniform sampler2D mask_tex : filter_linear, repeat_disable;\nuniform float extent = 46.0;\nuniform float tile = 0.3333;\nvarying vec3 wpos;\nvoid vertex() {\n\twpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;\n}\nvoid fragment() {\n\tvec3 g = texture(grass_tex, wpos.xz * tile).rgb;\n\tvec2 uv = (wpos.xz + vec2(extent)) / (2.0 * extent);\n\tfloat m = 0.0;\n\tif (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) {\n\t\tm = texture(mask_tex, uv).r;\n\t}\n\tfloat lum = dot(g, vec3(0.33, 0.33, 0.33));\n\tvec3 cleared = vec3(0.55, 0.68, 0.3) * (0.7 + lum * 1.2);\n\tALBEDO = mix(g, cleared, m);\n\tROUGHNESS = 1.0;\n}\n"
+const OBJ_TEXT: Array = ["Clavá 10 clavos", "Mejorá tu martillo en la TIENDA", "Clavá 100 clavos", "Comprá una aplanadora", "Descubrí un clavo raro", "Limpiá la mitad del campo", "Derrotá al Clavo Colosal", "Comprá un imán de clavos", "Limpiá un campo entero", "Renacé por primera vez"]
+const OBJ_REWARD: Array = [25, 60, 150, 300, 500, 2500, 8000, 6000, 20000, 0]
+const UI_SCALES: Array = [1.0, 1.25]
+const UI_NAMES: Array = ["normal", "grande"]
 const NORMAL_PALETTE: Array = [Color(0.62, 0.66, 0.74), Color(0.48, 0.46, 0.5), Color(0.9, 0.55, 0.3), Color(0.68, 0.4, 0.26), Color(0.55, 0.6, 0.68)]
 const ROLLER_PATH: String = "res://assets/road_roller.glb"
 const ROLLER_SCALE: float = 1.6
@@ -39,11 +46,11 @@ const MOUNTAIN_SHADER: String = "shader_type spatial;\nrender_mode cull_disabled
 
 const TOOL_NAMES: Array = ["Martillo", "Mazo de madera", "Maza de hierro", "Martillo gigante", "Martillo de obra", "Martillo cósmico", "Martillo del infinito"]
 const TOOL_RADIUS: Array = [0.35, 0.6, 1.0, 1.6, 2.4, 3.5, 5.0]
-const TOOL_COST: Array = [0, 40, 300, 2500, 20000, 150000, 1200000]
-const ARM_COST: Array = [30, 150, 800, 5000, 40000]
-const MOTOR_COST: Array = [200, 1500, 12000, 90000, 700000]
+const TOOL_COST: Array = [0, 50, 450, 7000, 110000, 1800000, 28000000]
+const ARM_COST: Array = [40, 250, 1800, 14000, 110000]
+const MOTOR_COST: Array = [400, 4500, 50000, 500000, 5000000]
 const MAGNET_R: Array = [0.0, 1.2, 2.0, 3.0, 4.2]
-const MAGNET_COST: Array = [500, 4000, 30000, 250000]
+const MAGNET_COST: Array = [900, 12000, 150000, 2000000]
 const MAX_MACHINES: int = 20
 const NAIL_VALUE: Array = [1, 3, 10, 50, 500]
 const NAIL_SCALE: Array = [1.0, 1.25, 1.5, 1.9, 2.4]
@@ -100,6 +107,20 @@ var machines: Array = []
 var roller_scene: PackedScene = null
 var nature_extra: Array = []
 var nails_root: Node3D
+var ground_mat: ShaderMaterial
+var mask_img: Image
+var mask_tex: ImageTexture
+var mask_dirty: bool = false
+var mask_extent: float = 46.0
+var mask_timer: float = 0.0
+var nbases: Array = []
+var chunk_ctr: PackedVector2Array = PackedVector2Array()
+var sink_idx: PackedInt32Array = PackedInt32Array()
+var sink_t: PackedFloat32Array = PackedFloat32Array()
+var aim_timer: float = 0.0
+var aim_has_nails: bool = false
+var hint_on: bool = false
+var diag_timer: float = 0.0
 var nail_material: StandardMaterial3D
 var chunk_mms: Array = []
 var nail_chunk: PackedInt32Array = PackedInt32Array()
@@ -189,9 +210,15 @@ func _ready() -> void:
 	hud.toggle_music.connect(_on_toggle_music)
 	hud.cycle_sens.connect(_on_cycle_sens)
 	hud.toggle_quality.connect(_on_toggle_quality)
+	hud.toggle_auto.connect(_on_toggle_auto)
+	hud.toggle_battery.connect(_on_toggle_battery)
+	hud.toggle_diag.connect(_on_toggle_diag)
+	hud.cycle_ui.connect(_on_cycle_ui)
 	_apply_hammer_skin()
 	for i in int(data["machines"]):
-		_spawn_machine()
+		_spawn_machine(0)
+	for i in int(data["drones"]):
+		_spawn_machine(1)
 	for i in DECO_AT.size():
 		if int(data["total_cleared"]) >= int(DECO_AT[i]):
 			_build_deco(i)
@@ -200,12 +227,17 @@ func _ready() -> void:
 	yaw = float(data["yaw"])
 	_apply_look()
 	_apply_quality()
+	_apply_ui_scale()
+	_apply_battery()
+	DisplayServer.screen_set_keep_on(true)
+	get_tree().root.size_changed.connect(_apply_safe_area)
+	hud.set_diag_visible(bool(data["diag"]))
 	_update_toggle_labels()
 	_compute_offline()
 	_update_minimap_cells()
 	_refresh_status()
 	state = State.MENU
-	var info: String = "Caminá con el joystick (izquierda).\nMirá arrastrando el dedo a la derecha.\nMantené GOLPE para clavar los clavos.\nGanás créditos: mejorá herramientas y comprá máquinas."
+	var info: String = "Caminá con el joystick (izquierda).\nMirá arrastrando el dedo a la derecha.\nMantené GOLPE para clavar los clavos.\nGanás créditos: mejorá herramientas, comprá aplanadoras y drones."
 	if int(data["total_cleared"]) > 0:
 		info = "Progreso guardado: %d clavos clavados\n\n" % int(data["total_cleared"]) + info
 	if offline_text != "":
@@ -216,6 +248,9 @@ func _on_start() -> void:
 	hud.hide_menu()
 	state = State.PLAYING
 	hud.flash_text("¡Hay clavos por todos lados!", Color(1.0, 0.9, 0.5), 44)
+	if int(data["total_cleared"]) < 20:
+		hint_on = true
+		hud.set_hint("Joystick: caminar   |   Arrastrá a la derecha: mirar   |   GOLPE: clavar")
 
 func _compute_offline() -> void:
 	var last: int = int(data["last_time"])
@@ -393,10 +428,17 @@ func _build_world() -> void:
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(900.0, 900.0)
 	ground.mesh = pm
-	var gm := _mat(Color(1, 1, 1), 1.0)
-	gm.albedo_texture = _make_ground_texture()
-	gm.uv1_scale = Vector3(300.0, 300.0, 1.0)
-	ground.material_override = gm
+	var gsh := Shader.new()
+	gsh.code = GROUND_SHADER
+	ground_mat = ShaderMaterial.new()
+	ground_mat.shader = gsh
+	ground_mat.set_shader_parameter("grass_tex", _make_ground_texture())
+	mask_img = Image.create(MASK_RES, MASK_RES, false, Image.FORMAT_R8)
+	mask_img.fill(Color(0.0, 0.0, 0.0))
+	mask_tex = ImageTexture.create_from_image(mask_img)
+	ground_mat.set_shader_parameter("mask_tex", mask_tex)
+	ground_mat.set_shader_parameter("extent", 46.0)
+	ground.material_override = ground_mat
 	add_child(ground)
 
 	_build_house()
@@ -612,7 +654,7 @@ func _scatter_cards(mesh: Mesh, tex: Texture2D, count: int, seed_v: int, r_min: 
 func _build_pines() -> void:
 	var tex: Texture2D = _load_tex("pine.png")
 	var mesh: ArrayMesh = _make_cards_mesh(PINE_W, PINE_H, 3)
-	_scatter_cards(mesh, tex, 130, 99, 62.0, 128.0, 0.9, 1.9, [Color(1.0, 1.0, 1.0), Color(0.85, 0.95, 0.85), Color(0.7, 0.85, 0.7), Color(0.9, 1.0, 0.8)])
+	_scatter_cards(mesh, tex, 130, 99, 92.0, 135.0, 0.9, 1.9, [Color(1.0, 1.0, 1.0), Color(0.85, 0.95, 0.85), Color(0.7, 0.85, 0.7), Color(0.9, 1.0, 0.8)])
 
 func _build_nature() -> void:
 	var rock_tex: Texture2D = _load_tex("rock.png")
@@ -623,19 +665,19 @@ func _build_nature() -> void:
 	if gt != null:
 		var gmesh: ArrayMesh = _make_cards_mesh(GRASS_W, GRASS_H, 2)
 		var greens: Array = [Color(1.0, 1.0, 1.0), Color(0.85, 1.0, 0.8), Color(1.0, 1.0, 0.8), Color(0.8, 0.9, 0.8)]
-		grass_mi = _scatter_cards(gmesh, gt, 1800, 11, 5.0, 50.0, 0.6, 1.0, greens)
-		nature_extra.append(_scatter_cards(gmesh, gt, 2600, 12, 52.0, 125.0, 1.4, 2.6, greens))
+		grass_mi = _scatter_cards(gmesh, gt, 1200, 11, 5.0, 50.0, 0.6, 1.0, greens)
+		nature_extra.append(_scatter_cards(gmesh, gt, 2600, 12, 88.0, 130.0, 1.4, 2.6, greens))
 	var ft: Texture2D = _load_tex("flower.png")
 	if ft != null:
 		var fmesh: ArrayMesh = _make_cards_mesh(FLOWER_W, FLOWER_H, 2)
 		var tints: Array = [Color(1.0, 1.0, 1.0), Color(1.0, 0.85, 0.95), Color(0.9, 0.95, 1.0), Color(1.0, 1.0, 0.9)]
 		flowers_mi = _scatter_cards(fmesh, ft, 450, 13, 6.0, 50.0, 0.8, 1.2, tints)
-		nature_extra.append(_scatter_cards(fmesh, ft, 600, 14, 52.0, 120.0, 1.2, 2.2, tints))
+		nature_extra.append(_scatter_cards(fmesh, ft, 600, 14, 88.0, 128.0, 1.2, 2.2, tints))
 	var bt: Texture2D = _load_tex("bush.png")
 	if bt != null:
 		var bmesh: ArrayMesh = _make_cards_mesh(BUSH_W, BUSH_H, 2)
 		var bush_cols: Array = [Color(1.0, 1.0, 1.0), Color(0.8, 0.95, 0.75), Color(0.9, 0.9, 0.7)]
-		nature_extra.append(_scatter_cards(bmesh, bt, 170, 17, 58.0, 122.0, 1.0, 2.0, bush_cols))
+		nature_extra.append(_scatter_cards(bmesh, bt, 170, 17, 90.0, 130.0, 1.0, 2.0, bush_cols))
 
 func _add_tri(st: SurfaceTool, p0: Vector3, p1: Vector3, p2: Vector3) -> void:
 	var c: Vector3 = (p1 - p0).cross(p2 - p0)
@@ -743,7 +785,7 @@ func _build_rocks(tex: Texture2D) -> void:
 		mm.instance_count = count
 		for i in count:
 			var a: float = rng.randf() * TAU
-			var r: float = rng.randf_range(92.0, 138.0)
+			var r: float = rng.randf_range(100.0, 138.0)
 			var sc: float = rng.randf_range(1.5, 5.5)
 			var b := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc * rng.randf_range(0.7, 1.1), sc))
 			mm.set_instance_transform(i, Transform3D(b, Vector3(cos(a) * r, -0.15 * sc, sin(a) * r)))
@@ -856,11 +898,53 @@ func _build_player() -> void:
 	hammer_head.position = Vector3(0.0, 1.0, 0.0)
 	hammer.add_child(hammer_head)
 	head_mat = _mat(Color(0.5, 0.5, 0.55), 0.3, 0.85)
-	_add_box(hammer_head, Vector3(0.22, 0.2, 0.34), Vector3(0.0, 0.0, -0.02), head_mat)
-	var face := _add_cyl(hammer_head, 0.115, 0.06, Vector3(0.0, 0.0, -0.2), head_mat)
-	face.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-	var claw := _add_box(hammer_head, Vector3(0.1, 0.09, 0.3), Vector3(0.0, -0.02, 0.3), head_mat)
-	claw.rotation_degrees = Vector3(-18.0, 0.0, 0.0)
+
+func _build_head(lvl: int) -> void:
+	for c in hammer_head.get_children():
+		c.queue_free()
+	var wood := _mat(Color(0.55, 0.36, 0.18), 0.8)
+	match lvl:
+		0:
+			_add_box(hammer_head, Vector3(0.22, 0.2, 0.34), Vector3(0.0, 0.0, -0.02), head_mat)
+			var face := _add_cyl(hammer_head, 0.115, 0.06, Vector3(0.0, 0.0, -0.2), head_mat)
+			face.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+			var claw := _add_box(hammer_head, Vector3(0.1, 0.09, 0.3), Vector3(0.0, -0.02, 0.3), head_mat)
+			claw.rotation_degrees = Vector3(-18.0, 0.0, 0.0)
+		1:
+			var mallet := _add_cyl(hammer_head, 0.14, 0.44, Vector3.ZERO, wood)
+			mallet.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+			for sz in [-0.17, 0.17]:
+				var band := _add_cyl(hammer_head, 0.15, 0.04, Vector3(0.0, 0.0, float(sz)), head_mat)
+				band.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+		2:
+			_add_box(hammer_head, Vector3(0.26, 0.24, 0.5), Vector3.ZERO, head_mat)
+			for sz2 in [-0.26, 0.26]:
+				var plate := _add_cyl(hammer_head, 0.13, 0.05, Vector3(0.0, 0.0, float(sz2)), head_mat)
+				plate.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+		3:
+			_add_box(hammer_head, Vector3(0.32, 0.3, 0.62), Vector3.ZERO, head_mat)
+			_add_box(hammer_head, Vector3(0.36, 0.34, 0.08), Vector3(0.0, 0.0, -0.2), wood)
+			_add_box(hammer_head, Vector3(0.36, 0.34, 0.08), Vector3(0.0, 0.0, 0.2), wood)
+		4:
+			var drum := _add_cyl(hammer_head, 0.2, 0.58, Vector3.ZERO, head_mat)
+			drum.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+			for sz3 in [-0.2, 0.2]:
+				var ringm := _add_cyl(hammer_head, 0.215, 0.05, Vector3(0.0, 0.0, float(sz3)), wood)
+				ringm.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+		5:
+			_add_box(hammer_head, Vector3(0.3, 0.3, 0.6), Vector3.ZERO, head_mat)
+			var core_mat := _mat(Color(0.7, 0.4, 1.0), 0.2)
+			core_mat.emission_enabled = true
+			core_mat.emission = Color(0.7, 0.4, 1.0)
+			core_mat.emission_energy_multiplier = 2.5
+			_add_sphere(hammer_head, 0.16, Vector3(0.0, 0.2, 0.0), core_mat)
+		_:
+			_add_box(hammer_head, Vector3(0.36, 0.34, 0.66), Vector3.ZERO, head_mat)
+			var gold_mat := _mat(Color(1.0, 0.85, 0.3), 0.2, 0.9)
+			gold_mat.emission_enabled = true
+			gold_mat.emission = Color(1.0, 0.8, 0.2)
+			gold_mat.emission_energy_multiplier = 1.5
+			_add_box(hammer_head, Vector3(0.4, 0.1, 0.5), Vector3(0.0, 0.22, 0.0), gold_mat)
 
 func _apply_hammer_skin() -> void:
 	var lvl: int = clampi(int(data["tool"]), 0, TOOL_RADIUS.size() - 1)
@@ -868,7 +952,8 @@ func _apply_hammer_skin() -> void:
 	head_mat.emission_enabled = lvl >= 4
 	head_mat.emission = HEAD_COLORS[lvl]
 	head_mat.emission_energy_multiplier = 1.0
-	hammer_head.scale = Vector3.ONE * (1.0 + 0.16 * float(lvl))
+	hammer_head.scale = Vector3.ONE * (1.0 + 0.1 * float(lvl))
+	_build_head(lvl)
 
 func _build_fx() -> void:
 	dust = _make_particles(Color(0.55, 0.45, 0.3), 18, 3.0, 0.07, 9.0, false)
@@ -991,6 +1076,77 @@ func _auto_quality(delta: float) -> void:
 
 func _update_toggle_labels() -> void:
 	hud.set_toggle_labels(bool(data["sound"]), bool(data["vibrate"]), bool(data["music"]), str(SENS_NAMES[int(data["sens"])]), _gfx_text())
+	hud.set_toggle2(bool(data["auto_hit"]), bool(data["battery"]), bool(data["diag"]), str(UI_NAMES[int(data["ui"])]))
+
+func _aim_has_nails() -> bool:
+	return _nails_in_radius(_aim_point(), _tool_radius()).size() > 0
+
+func _apply_safe_area() -> void:
+	if not OS.has_feature("mobile"):
+		hud.apply_safe_area(0.0, 0.0, 0.0, 0.0)
+		return
+	var win: Vector2i = DisplayServer.window_get_size()
+	var sa: Rect2i = DisplayServer.get_display_safe_area()
+	var vp: Vector2 = get_viewport().get_visible_rect().size
+	if win.x <= 0 or win.y <= 0:
+		return
+	var sx: float = vp.x / float(win.x)
+	var sy: float = vp.y / float(win.y)
+	var l: float = maxf(0.0, float(sa.position.x)) * sx
+	var t: float = maxf(0.0, float(sa.position.y)) * sy
+	var r: float = maxf(0.0, float(win.x - sa.end.x)) * sx
+	var b: float = maxf(0.0, float(win.y - sa.end.y)) * sy
+	hud.apply_safe_area(l, t, r, b)
+
+func _apply_ui_scale() -> void:
+	get_window().content_scale_factor = float(UI_SCALES[int(data["ui"])])
+	_apply_safe_area()
+
+func _apply_battery() -> void:
+	if bool(data["battery"]):
+		Engine.max_fps = 30
+	else:
+		Engine.max_fps = 0
+
+func _ri(const_name: String) -> int:
+	return ClassDB.class_get_integer_constant("RenderingServer", const_name)
+
+func _update_diag(delta: float) -> void:
+	if not bool(data["diag"]):
+		return
+	diag_timer -= delta
+	if diag_timer > 0.0:
+		return
+	diag_timer = 0.5
+	var fps: int = int(Engine.get_frames_per_second())
+	var ms: float = 1000.0 / maxf(1.0, float(fps))
+	var dc: int = int(RenderingServer.get_rendering_info(_ri("RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME")))
+	var prim: int = int(RenderingServer.get_rendering_info(_ri("RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME")))
+	var vmem: float = float(RenderingServer.get_rendering_info(_ri("RENDERING_INFO_VIDEO_MEM_USED"))) / 1048576.0
+	hud.set_diag("FPS %d (%.1f ms) | dibujos %d | triángulos %d | video %.0f MB | gráficos %s | clavos %d" % [fps, ms, dc, prim, vmem, _gfx_text(), alive_count])
+
+func _on_toggle_auto() -> void:
+	data["auto_hit"] = not bool(data["auto_hit"])
+	_update_toggle_labels()
+	_save()
+
+func _on_toggle_battery() -> void:
+	data["battery"] = not bool(data["battery"])
+	_apply_battery()
+	_update_toggle_labels()
+	_save()
+
+func _on_toggle_diag() -> void:
+	data["diag"] = not bool(data["diag"])
+	hud.set_diag_visible(bool(data["diag"]))
+	_update_toggle_labels()
+	_save()
+
+func _on_cycle_ui() -> void:
+	data["ui"] = (int(data["ui"]) + 1) % UI_SCALES.size()
+	_apply_ui_scale()
+	_update_toggle_labels()
+	_save()
 
 # ---------------------------------------------------------------- campo de clavos
 
@@ -1086,9 +1242,11 @@ func _make_nail_mesh() -> ArrayMesh:
 
 func _setup_field(first: bool) -> void:
 	var level: int = int(data["field_level"])
-	field_radius = 40.0 + 6.0 * float(level)
-	var n: int = mini(8000 + 2000 * level, 16000)
+	var n: int = mini(9000 + 4000 * level, 28000)
 	field_n = n
+	field_radius = sqrt(float(n) / (1.6 * PI) + 25.0)
+	sink_idx = PackedInt32Array()
+	sink_t = PackedFloat32Array()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(data["field_seed"])
 	npos = PackedVector2Array()
@@ -1114,6 +1272,10 @@ func _setup_field(first: bool) -> void:
 	var chunk_centers := PackedVector2Array()
 	var extent: float = field_radius + 6.0
 	var cell_size: float = extent * 2.0 / float(MM_N)
+	mask_extent = extent
+	ground_mat.set_shader_parameter("extent", extent)
+	mask_img.fill(Color(0.0, 0.0, 0.0))
+	mask_dirty = true
 
 	for i in n:
 		var a: float = rng.randf() * TAU
@@ -1169,6 +1331,8 @@ func _setup_field(first: bool) -> void:
 		mm_cell_of[i] = mcz * MM_N + mcx
 		mm_counts[mcz * MM_N + mcx] += 1
 
+	nbases = bases
+	chunk_ctr = chunk_centers
 	if nail_material == null:
 		nail_material = StandardMaterial3D.new()
 		nail_material.vertex_color_use_as_albedo = true
@@ -1207,7 +1371,11 @@ func _setup_field(first: bool) -> void:
 		if saved.size() == n:
 			for i in n:
 				if saved[i] == 0:
-					_hide_nail(i)
+					alive[i] = 0
+					alive_count -= 1
+					mm_counts[mm_cell_of[i]] -= 1
+					_hide_nail_instant(i)
+					_mark_cleared(npos[i].x, npos[i].y, 0.7)
 	for m in machines:
 		m["has"] = false
 
@@ -1216,8 +1384,57 @@ func _hide_nail(i: int) -> void:
 		alive_count -= 1
 		mm_counts[mm_cell_of[i]] -= 1
 	alive[i] = 0
+	if sink_idx.size() < 300:
+		sink_idx.append(i)
+		sink_t.append(0.0)
+	else:
+		_hide_nail_instant(i)
+
+func _hide_nail_instant(i: int) -> void:
 	var mm: MultiMesh = chunk_mms[nail_chunk[i]]
 	mm.set_instance_transform(nail_local[i], Transform3D(Basis.from_scale(Vector3.ZERO), Vector3.ZERO))
+
+func _update_sinks(delta: float) -> void:
+	var k: int = 0
+	while k < sink_idx.size():
+		var i: int = sink_idx[k]
+		var t: float = sink_t[k] + delta * 4.0
+		if t >= 1.0:
+			_hide_nail_instant(i)
+			sink_idx.remove_at(k)
+			sink_t.remove_at(k)
+		else:
+			sink_t[k] = t
+			var c: int = nail_chunk[i]
+			var mm: MultiMesh = chunk_mms[c]
+			var bb: Basis = nbases[i]
+			var depth: float = 1.1 * bb.get_scale().y * t * t
+			var local := Vector3(npos[i].x - chunk_ctr[c].x, -depth, npos[i].y - chunk_ctr[c].y)
+			mm.set_instance_transform(nail_local[i], Transform3D(bb, local))
+			k += 1
+
+func _mark_cleared(x: float, z: float, r: float) -> void:
+	var e2: float = mask_extent * 2.0
+	var cx: float = (x + mask_extent) / e2 * float(MASK_RES)
+	var cy: float = (z + mask_extent) / e2 * float(MASK_RES)
+	var rp: float = r / e2 * float(MASK_RES)
+	var y0: int = maxi(0, int(floor(cy - rp)))
+	var y1: int = mini(MASK_RES - 1, int(ceil(cy + rp)))
+	for py in range(y0, y1 + 1):
+		var dy: float = float(py) + 0.5 - cy
+		var hw: float = sqrt(maxf(0.0, rp * rp - dy * dy))
+		var x0: int = maxi(0, int(floor(cx - hw)))
+		var x1: int = mini(MASK_RES - 1, int(ceil(cx + hw)))
+		if x1 >= x0:
+			mask_img.fill_rect(Rect2i(x0, py, x1 - x0 + 1, 1), Color(1.0, 1.0, 1.0))
+	mask_dirty = true
+
+func _update_mask(delta: float) -> void:
+	mask_timer += delta
+	if mask_dirty and mask_timer >= 0.25:
+		mask_timer = 0.0
+		mask_dirty = false
+		mask_tex.update(mask_img)
 
 func _nails_in_radius(p: Vector3, r: float) -> Array[int]:
 	var out: Array[int] = []
@@ -1274,6 +1491,7 @@ func _sink_area(p: Vector3, r: float, src: int) -> Dictionary:
 		data["credits"] = int(data["credits"]) + total
 		data["total_cleared"] = int(data["total_cleared"]) + ids.size()
 		income_acc += float(total)
+		_mark_cleared(p.x, p.z, r * 1.05)
 		if src != 0:
 			machine_acc += float(total)
 		if best_rare >= 0:
@@ -1396,31 +1614,61 @@ func _defeat_colossus() -> void:
 
 # ---------------------------------------------------------------- máquinas
 
-func _spawn_machine() -> void:
+func _build_drone_model(body: Node3D, rotors: Array) -> void:
+	var shell := _mat(Color(0.2, 0.55, 0.9), 0.4, 0.3)
+	var dark := _mat(Color(0.12, 0.12, 0.14), 0.6, 0.4)
+	_add_box(body, Vector3(0.5, 0.16, 0.5), Vector3.ZERO, shell)
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			var ax: float = float(sx)
+			var az: float = float(sz)
+			var arm := _add_box(body, Vector3(0.5, 0.04, 0.05), Vector3(ax * 0.28, 0.02, az * 0.28), dark)
+			arm.rotation_degrees = Vector3(0.0, 45.0 * ax * az, 0.0)
+			var pivot := Node3D.new()
+			pivot.position = Vector3(ax * 0.5, 0.1, az * 0.5)
+			body.add_child(pivot)
+			_add_box(pivot, Vector3(0.42, 0.012, 0.06), Vector3.ZERO, dark)
+			rotors.append(pivot)
+	_add_cyl(body, 0.03, 0.4, Vector3(0.0, -0.28, 0.0), _mat(Color(0.5, 0.31, 0.14), 0.8))
+	_add_box(body, Vector3(0.22, 0.12, 0.16), Vector3(0.0, -0.5, 0.0), _mat(Color(0.6, 0.6, 0.66), 0.4, 0.8))
+
+# kind: 0 = aplanadora, 1 = dron martillador
+func _spawn_machine(kind: int = 0) -> void:
 	var node := Node3D.new()
 	add_child(node)
 	var body := Node3D.new()
 	node.add_child(body)
 	var drums: Array = []
-	if roller_scene != null:
-		var holder := Node3D.new()
-		holder.rotation_degrees = Vector3(0.0, ROLLER_YAW, 0.0)
-		holder.scale = Vector3.ONE * ROLLER_SCALE
-		body.add_child(holder)
-		var inst: Node = roller_scene.instantiate()
-		holder.add_child(inst)
-		for nm in ["DrumFront", "DrumRear"]:
-			var dn: Node3D = inst.find_child(nm, true, false) as Node3D
-			if dn != null:
-				drums.append(dn)
+	var rotors: Array = []
+	var n: int = 0
+	for mo in machines:
+		if int(mo["kind"]) == kind:
+			n += 1
+	if kind == 1:
+		_build_drone_model(body, rotors)
+		node.position = Vector3(-2.0 + 0.8 * float(n % 6), 2.6, 4.5 + 0.8 * float(n / 6))
 	else:
-		var body_mat := _mat(Color(0.95, 0.55, 0.15), 0.6, 0.3)
-		_add_box(body, Vector3(0.6, 0.4, 0.8), Vector3(0.0, 0.35, 0.0), body_mat)
-		_add_cyl(body, 0.12, 0.2, Vector3(-0.3, 0.12, 0.25), _mat(Color(0.1, 0.1, 0.1), 0.9))
-		_add_cyl(body, 0.12, 0.2, Vector3(0.3, 0.12, 0.25), _mat(Color(0.1, 0.1, 0.1), 0.9))
-	var n: int = machines.size()
-	node.position = Vector3(-2.4 + 1.6 * float(n % 4), 0.0, 6.5 + 1.5 * float(n / 4))
-	machines.append({"node": node, "arm": body, "drums": drums, "target": Vector3.ZERO, "has": false, "t": 0.0, "retarget": randf() * 0.5})
+		if roller_scene != null:
+			var holder := Node3D.new()
+			holder.rotation_degrees = Vector3(0.0, ROLLER_YAW, 0.0)
+			holder.scale = Vector3.ONE * ROLLER_SCALE
+			body.add_child(holder)
+			var inst: Node = roller_scene.instantiate()
+			holder.add_child(inst)
+			for nm in ["DrumFront", "DrumRear"]:
+				var dn: Node3D = inst.find_child(nm, true, false) as Node3D
+				if dn != null:
+					drums.append(dn)
+		else:
+			var body_mat := _mat(Color(0.95, 0.55, 0.15), 0.6, 0.3)
+			_add_box(body, Vector3(0.6, 0.4, 0.8), Vector3(0.0, 0.35, 0.0), body_mat)
+			_add_cyl(body, 0.12, 0.2, Vector3(-0.3, 0.12, 0.25), _mat(Color(0.1, 0.1, 0.1), 0.9))
+			_add_cyl(body, 0.12, 0.2, Vector3(0.3, 0.12, 0.25), _mat(Color(0.1, 0.1, 0.1), 0.9))
+		node.position = Vector3(-2.4 + 1.6 * float(n % 4), 0.0, 6.5 + 1.5 * float(n / 4))
+	machines.append({"node": node, "arm": body, "drums": drums, "rotors": rotors, "kind": kind, "target": Vector3.ZERO, "has": false, "t": 0.0, "retarget": randf() * 0.5})
+
+func _drone_cost(n: int) -> int:
+	return int(9000.0 * pow(2.0, float(n)))
 
 func _machine_speed() -> float:
 	return pow(1.25, float(int(data["motor"])))
@@ -1452,6 +1700,18 @@ func _update_machines(delta: float) -> void:
 	for m in machines:
 		var node: Node3D = m["node"]
 		var arm: Node3D = m["arm"]
+		var kind: int = int(m["kind"])
+		var move_speed: float = 2.2 * spd
+		var period: float = 0.9 / spd
+		var hit_r: float = _machine_radius()
+		if kind == 1:
+			move_speed = 4.5 * spd
+			period = 1.3 / spd
+			hit_r = 1.0 + 0.1 * float(int(data["motor"]))
+			node.position.y = 2.6 + sin(t_global * 3.0 + node.position.x) * 0.08
+			for r in m["rotors"]:
+				var rn: Node3D = r
+				rn.rotation.y += 45.0 * delta
 		if not bool(m["has"]):
 			m["retarget"] = float(m["retarget"]) - delta
 			if float(m["retarget"]) <= 0.0:
@@ -1466,27 +1726,33 @@ func _update_machines(delta: float) -> void:
 		to.y = 0.0
 		var dist: float = to.length()
 		if dist > 0.5:
-			var step: float = minf(dist, 2.2 * spd * delta)
+			var step: float = minf(dist, move_speed * delta)
 			node.position += to / dist * step
 			node.rotation.y = atan2(to.x, to.z)
 			arm.rotation = Vector3.ZERO
-			arm.position.y = absf(sin(t_global * 14.0)) * 0.012
-			var wspin: float = ROLLER_SPIN_SIGN * (2.2 * spd / (ROLLER_DRUM_R * ROLLER_SCALE)) * delta
-			for d in m["drums"]:
-				var dn: Node3D = d
-				dn.rotation.z += wspin
+			if kind == 1:
+				arm.position.y = 0.0
+				arm.rotation.x = 0.12
+			else:
+				arm.position.y = absf(sin(t_global * 14.0)) * 0.012
+				var wspin: float = ROLLER_SPIN_SIGN * (move_speed / (ROLLER_DRUM_R * ROLLER_SCALE)) * delta
+				for d in m["drums"]:
+					var dn: Node3D = d
+					dn.rotation.z += wspin
 		else:
 			m["t"] = float(m["t"]) + delta
-			var period: float = 0.9 / spd
-			arm.rotation.z = sin(t_global * 40.0) * 0.025
-			arm.position.y = absf(sin(t_global * 30.0)) * 0.02
-			for d2 in m["drums"]:
-				var dn2: Node3D = d2
-				dn2.rotation.z += ROLLER_SPIN_SIGN * 2.5 * delta
+			if kind == 1:
+				arm.position.y = -absf(sin(float(m["t"]) / period * PI)) * 0.3
+			else:
+				arm.rotation.z = sin(t_global * 40.0) * 0.025
+				arm.position.y = absf(sin(t_global * 30.0)) * 0.02
+				for d2 in m["drums"]:
+					var dn2: Node3D = d2
+					dn2.rotation.z += ROLLER_SPIN_SIGN * 2.5 * delta
 			if float(m["t"]) >= period:
 				m["t"] = 0.0
 				m["has"] = false
-				var res: Dictionary = _sink_area(tgt, _machine_radius(), 1)
+				var res: Dictionary = _sink_area(tgt, hit_r, 1)
 				if int(res["n"]) > 0 and tick_cooldown <= 0.0:
 					tick_cooldown = 0.2
 					_play("weak", -14.0, randf_range(1.0, 1.3))
@@ -1578,6 +1844,13 @@ func _process(delta: float) -> void:
 		data["play_time"] = float(data["play_time"]) + delta
 		_move_player(delta)
 		var hold: bool = hit_id != -1 or Input.is_physical_key_pressed(KEY_SPACE)
+		if bool(data["auto_hit"]):
+			aim_timer -= delta
+			if aim_timer <= 0.0:
+				aim_timer = 0.12
+				aim_has_nails = _aim_has_nails()
+			if aim_has_nails:
+				hold = true
 		if hold and not swinging:
 			_try_swing()
 		_update_magnet(delta)
@@ -1587,6 +1860,9 @@ func _process(delta: float) -> void:
 			if combo_timer <= 0.0:
 				combo = 0
 	_auto_quality(delta)
+	_update_sinks(delta)
+	_update_mask(delta)
+	_update_diag(delta)
 	_update_machines(delta)
 	_update_ring()
 	if not swinging:
@@ -1612,6 +1888,7 @@ func _process(delta: float) -> void:
 		status_timer = 0.0
 		_check_achievements()
 		_check_hints()
+		_update_objective()
 		_refresh_status()
 	mm_dyn_timer += delta
 	if mm_dyn_timer >= 0.3:
@@ -1774,6 +2051,9 @@ func _impact() -> void:
 	if n > 0:
 		combo += 1
 		combo_timer = 2.0
+		if hint_on:
+			hint_on = false
+			hud.set_hint("")
 		if combo > int(data["best_combo"]):
 			data["best_combo"] = combo
 		shake = maxf(shake, 0.4 + minf(0.6, r * 0.12))
@@ -1840,21 +2120,56 @@ func _check_hints() -> void:
 	if state != State.PLAYING:
 		return
 	var hints: int = int(data["hints"])
-	var credits: int = int(data["credits"])
-	if (hints & 1) == 0 and credits >= 40:
-		data["hints"] = hints | 1
-		hud.flash_text("¡Ya podés mejorar el martillo en TIENDA!", Color(0.8, 1.0, 0.8), 40)
-	elif (hints & 2) == 0 and credits >= 150 and (hints & 1) != 0:
-		data["hints"] = hints | 2
-		hud.flash_text("Probá comprar una aplanadora: aplasta clavos por vos", Color(0.8, 1.0, 0.8), 40)
-	elif (hints & 4) == 0 and colossus_node != null and (hints & 2) != 0:
+	if (hints & 4) == 0 and colossus_node != null and int(data["obj"]) >= 3:
 		data["hints"] = hints | 4
 		hud.flash_text("Hay un Clavo Colosal: buscá el rayo violeta", Color(0.85, 0.5, 1.0), 40)
+
+func _obj_frac(i: int) -> float:
+	var cleared: int = int(data["total_cleared"])
+	match i:
+		0:
+			return clampf(float(cleared) / 10.0, 0.0, 1.0)
+		1:
+			return 1.0 if int(data["tool"]) >= 1 else 0.0
+		2:
+			return clampf(float(cleared) / 100.0, 0.0, 1.0)
+		3:
+			return 1.0 if int(data["machines"]) + int(data["drones"]) >= 1 else 0.0
+		4:
+			return 1.0 if (int(data["found_mask"]) & 30) != 0 else 0.0
+		5:
+			var pct: float = 100.0 * (1.0 - float(alive_count) / maxf(1.0, float(field_n)))
+			return clampf(pct / 50.0, 0.0, 1.0)
+		6:
+			return 1.0 if int(data["colossus_kills"]) >= 1 else 0.0
+		7:
+			return 1.0 if int(data["magnet"]) >= 1 else 0.0
+		8:
+			return 1.0 if int(data["fields_cleared"]) >= 1 else 0.0
+		9:
+			return 1.0 if int(data["stars"]) >= 1 else 0.0
+	return 0.0
+
+func _update_objective() -> void:
+	var step: int = int(data["obj"])
+	if step >= OBJ_TEXT.size():
+		hud.set_objective("", 0.0)
+		return
+	var frac: float = _obj_frac(step)
+	hud.set_objective("Objetivo: %s" % str(OBJ_TEXT[step]), frac)
+	if frac >= 1.0:
+		var reward: int = int(OBJ_REWARD[step])
+		data["obj"] = step + 1
+		if reward > 0:
+			data["credits"] = int(data["credits"]) + reward
+		hud.flash_text("¡Objetivo cumplido! +%s créditos" % _fmt(float(reward)), Color(0.6, 1.0, 0.8), 44)
+		_play("milestone", -4.0, 1.1)
+		_save()
 
 # ---------------------------------------------------------------- tienda
 
 func _machine_cost(n: int) -> int:
-	return int(150.0 * pow(1.7, float(n)))
+	return int(220.0 * pow(1.75, float(n)))
 
 func _fmt(n: float) -> String:
 	var units: Array = ["", "K", "M", "B", "T", "Qa", "Qi"]
@@ -1892,6 +2207,12 @@ func _shop_items() -> Array:
 		items.append({"id": "machine", "text": "Comprar aplanadora #%d - %s créditos" % [nm + 1, _fmt(float(c3))], "enabled": credits >= c3})
 	else:
 		items.append({"id": "none", "text": "Aplanadoras al máximo (%d)" % MAX_MACHINES, "enabled": false})
+	var ndr: int = int(data["drones"])
+	if ndr < MAX_DRONES:
+		var cdr: int = _drone_cost(ndr)
+		items.append({"id": "drone", "text": "Comprar dron martillador #%d - %s créditos" % [ndr + 1, _fmt(float(cdr))], "enabled": credits >= cdr})
+	else:
+		items.append({"id": "none", "text": "Drones al máximo (%d)" % MAX_DRONES, "enabled": false})
 	var motor: int = int(data["motor"])
 	if motor < MOTOR_COST.size():
 		var c4: int = int(MOTOR_COST[motor])
@@ -1915,7 +2236,7 @@ func _shop_items() -> Array:
 func _shop_info() -> String:
 	var mask: int = int(data["found_mask"])
 	var stars: int = int(data["stars"])
-	var s: String = "Créditos: %s   Estrellas: %d (+%d%%)\nHerramienta: %s   Aplanadoras: %d   Imán: Nv%d\n" % [_fmt(float(int(data["credits"]))), stars, stars * 25, str(TOOL_NAMES[int(data["tool"])]), int(data["machines"]), int(data["magnet"])]
+	var s: String = "Créditos: %s   Estrellas: %d (+%d%%)\nHerramienta: %s   Aplanadoras: %d   Drones: %d   Imán: Nv%d\n" % [_fmt(float(int(data["credits"]))), stars, stars * 25, str(TOOL_NAMES[int(data["tool"])]), int(data["machines"]), int(data["drones"]), int(data["magnet"])]
 	s += "Clavos clavados: %d   Campos limpios: %d   Combo máx: %d   Colosales: %d\nTiempo jugado: %s\n\n" % [int(data["total_cleared"]), int(data["fields_cleared"]), int(data["best_combo"]), int(data["colossus_kills"]), _fmt_time(float(data["play_time"]))]
 	s += "Vitrina de clavos (cada raro suma +10%%):\n"
 	for t in 5:
@@ -1985,6 +2306,15 @@ func _on_shop_buy(id: String) -> void:
 					data["machines"] = n + 1
 					_spawn_machine()
 					bought = true
+		"drone":
+			var nd2: int = int(data["drones"])
+			if nd2 < MAX_DRONES:
+				var cd: int = _drone_cost(nd2)
+				if credits >= cd:
+					data["credits"] = credits - cd
+					data["drones"] = nd2 + 1
+					_spawn_machine(1)
+					bought = true
 		"motor":
 			var lvl3: int = int(data["motor"])
 			if lvl3 < MOTOR_COST.size():
@@ -2028,6 +2358,7 @@ func _rebirth() -> void:
 	data["tool"] = 0
 	data["arm"] = 0
 	data["machines"] = 0
+	data["drones"] = 0
 	data["motor"] = 0
 	data["magnet"] = 0
 	data["field_level"] = 0

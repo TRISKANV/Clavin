@@ -1,5 +1,5 @@
 extends CanvasLayer
-# Interfaz táctil: joystick, botón de golpe, minimapa, tienda y estado.
+# Interfaz táctil: joystick, botón de golpe, minimapa, objetivos, tienda y estado.
 
 signal start_pressed
 signal shop_pressed
@@ -10,11 +10,16 @@ signal toggle_vibrate
 signal toggle_music
 signal cycle_sens
 signal toggle_quality
+signal toggle_auto
+signal toggle_battery
+signal toggle_diag
+signal cycle_ui
 
 const HIT_R: float = 95.0
 const JOY_R_DIAM: float = 190.0
 const MM_SIZE: float = 200.0
 
+var ui: Control
 var credits_label: Label
 var rate_label: Label
 var field_label: Label
@@ -22,6 +27,10 @@ var field_bar: ProgressBar
 var boost_label: Label
 var combo_label: Label
 var event_label: Label
+var objective_label: Label
+var objective_bar: ProgressBar
+var hint_label: Label
+var diag_label: Label
 var flash_label: Label
 var shop_btn: Button
 var joy_base: Panel
@@ -39,11 +48,19 @@ var btn_vibrate: Button
 var btn_music: Button
 var btn_sens: Button
 var btn_quality: Button
+var btn_auto: Button
+var btn_battery: Button
+var btn_diag: Button
+var btn_ui: Button
 var _flash_tween: Tween
 var _joy_active: bool = false
 var _joy_origin: Vector2 = Vector2.ZERO
 var _joy_pos: Vector2 = Vector2.ZERO
 var _hit_down: bool = false
+var sm_l: float = 0.0
+var sm_t: float = 0.0
+var sm_r: float = 0.0
+var sm_b: float = 0.0
 
 # minimapa
 var mm_cells: PackedByteArray = PackedByteArray()
@@ -58,6 +75,10 @@ var mm_has_col: bool = false
 func _ready() -> void:
 	layer = 10
 	_build_vignette()
+	ui = Control.new()
+	ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_place(ui, Control.PRESET_FULL_RECT, 0, 0, 0, 0)
+	add_child(ui)
 	_build_status()
 	_build_minimap()
 	_build_touch()
@@ -113,36 +134,58 @@ func _build_vignette() -> void:
 func _build_status() -> void:
 	credits_label = _label("Créditos: 0", 44, Color(1.0, 0.85, 0.3))
 	credits_label.position = Vector2(24, 12)
-	add_child(credits_label)
+	ui.add_child(credits_label)
 	rate_label = _label("", 26, Color(0.8, 1.0, 0.8))
 	rate_label.position = Vector2(24, 66)
-	add_child(rate_label)
+	ui.add_child(rate_label)
 	field_label = _label("Campo 1: 0%", 26)
 	field_label.position = Vector2(24, 100)
-	add_child(field_label)
+	ui.add_child(field_label)
 	field_bar = ProgressBar.new()
 	field_bar.max_value = 100.0
 	field_bar.show_percentage = false
 	field_bar.position = Vector2(24, 138)
 	field_bar.size = Vector2(300, 14)
 	field_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(field_bar)
+	ui.add_child(field_bar)
 	boost_label = _label("", 22, Color(0.7, 0.9, 1.0))
 	boost_label.position = Vector2(24, 158)
-	add_child(boost_label)
+	ui.add_child(boost_label)
 	combo_label = _label("", 30, Color(1.0, 0.6, 0.2))
 	combo_label.position = Vector2(24, 188)
-	add_child(combo_label)
+	ui.add_child(combo_label)
 
 	event_label = _label("", 26, Color(1.0, 0.95, 0.7))
-	_place(event_label, Control.PRESET_CENTER_TOP, -300, 12, 300, 52)
+	_place(event_label, Control.PRESET_CENTER_TOP, -300, 10, 300, 48)
 	event_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	add_child(event_label)
+	ui.add_child(event_label)
+
+	objective_label = _label("", 24, Color(0.75, 1.0, 0.8))
+	_place(objective_label, Control.PRESET_CENTER_TOP, -300, 50, 300, 84)
+	objective_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ui.add_child(objective_label)
+	objective_bar = ProgressBar.new()
+	objective_bar.max_value = 1.0
+	objective_bar.show_percentage = false
+	objective_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_place(objective_bar, Control.PRESET_CENTER_TOP, -130, 88, 130, 98)
+	ui.add_child(objective_bar)
+
+	diag_label = _label("", 20, Color(1.0, 1.0, 0.6))
+	_place(diag_label, Control.PRESET_CENTER_TOP, -380, 104, 380, 132)
+	diag_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	diag_label.visible = false
+	ui.add_child(diag_label)
+
+	hint_label = _label("", 28, Color(1.0, 1.0, 1.0))
+	_place(hint_label, Control.PRESET_CENTER_BOTTOM, -520, -250, 520, -190)
+	hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ui.add_child(hint_label)
 
 	shop_btn = _button("TIENDA", 30)
 	_place(shop_btn, Control.PRESET_TOP_RIGHT, -210, 16, -20, 80)
 	shop_btn.pressed.connect(func(): shop_pressed.emit())
-	add_child(shop_btn)
+	ui.add_child(shop_btn)
 
 	crosshair = ColorRect.new()
 	crosshair.color = Color(1, 1, 1, 0.8)
@@ -162,7 +205,7 @@ func _build_minimap() -> void:
 	_place(mm, Control.PRESET_TOP_RIGHT, -220, 96, -20, 296)
 	mm.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	mm.draw.connect(_draw_minimap)
-	add_child(mm)
+	ui.add_child(mm)
 
 func _to_map(world: Vector2) -> Vector2:
 	var c := Vector2(MM_SIZE * 0.5, MM_SIZE * 0.5)
@@ -214,7 +257,7 @@ func _build_menu() -> void:
 	menu.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	menu.add_child(_overlay_bg())
 	var vb := VBoxContainer.new()
-	_place(vb, Control.PRESET_CENTER, -480, -260, 480, 260)
+	_place(vb, Control.PRESET_FULL_RECT, 60, 40, -60, -40)
 	vb.alignment = BoxContainer.ALIGNMENT_CENTER
 	vb.add_theme_constant_override("separation", 22)
 	menu.add_child(vb)
@@ -223,6 +266,8 @@ func _build_menu() -> void:
 	vb.add_child(title)
 	menu_info = _label("", 28)
 	menu_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	menu_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	menu_info.custom_minimum_size = Vector2(700, 0)
 	vb.add_child(menu_info)
 	var play := _button("JUGAR", 40)
 	play.custom_minimum_size = Vector2(280, 76)
@@ -231,48 +276,49 @@ func _build_menu() -> void:
 	vb.add_child(play)
 	add_child(menu)
 
+func _setting_button(text: String, parent: Control, sig: Signal) -> Button:
+	var b := _button(text, 26)
+	b.custom_minimum_size = Vector2(0, 56)
+	b.pressed.connect(func(): sig.emit())
+	parent.add_child(b)
+	return b
+
 func _build_shop() -> void:
 	shop = Control.new()
 	_place(shop, Control.PRESET_FULL_RECT, 0, 0, 0, 0)
 	shop.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	shop.add_child(_overlay_bg())
 	var sc := ScrollContainer.new()
-	_place(sc, Control.PRESET_CENTER, -480, -330, 480, 330)
+	_place(sc, Control.PRESET_FULL_RECT, 40, 20, -40, -20)
 	shop.add_child(sc)
 	var vb := VBoxContainer.new()
-	vb.custom_minimum_size = Vector2(920, 0)
+	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vb.add_theme_constant_override("separation", 12)
 	sc.add_child(vb)
 	var title := _label("TIENDA", 54, Color(1.0, 0.85, 0.3))
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vb.add_child(title)
 	shop_list = VBoxContainer.new()
+	shop_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	shop_list.add_theme_constant_override("separation", 10)
 	vb.add_child(shop_list)
 	shop_info = _label("", 24)
 	shop_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	shop_info.custom_minimum_size = Vector2(900, 0)
+	shop_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	shop_info.custom_minimum_size = Vector2(300, 0)
 	vb.add_child(shop_info)
-	btn_sound = _button("Sonido: SI", 26)
-	btn_sound.custom_minimum_size = Vector2(0, 56)
-	btn_sound.pressed.connect(func(): toggle_sound.emit())
-	vb.add_child(btn_sound)
-	btn_vibrate = _button("Vibración: SI", 26)
-	btn_vibrate.custom_minimum_size = Vector2(0, 56)
-	btn_vibrate.pressed.connect(func(): toggle_vibrate.emit())
-	vb.add_child(btn_vibrate)
-	btn_music = _button("Música: SI", 26)
-	btn_music.custom_minimum_size = Vector2(0, 56)
-	btn_music.pressed.connect(func(): toggle_music.emit())
-	vb.add_child(btn_music)
-	btn_sens = _button("Sensibilidad de cámara: media", 26)
-	btn_sens.custom_minimum_size = Vector2(0, 56)
-	btn_sens.pressed.connect(func(): cycle_sens.emit())
-	vb.add_child(btn_sens)
-	btn_quality = _button("Gráficos: altos", 26)
-	btn_quality.custom_minimum_size = Vector2(0, 56)
-	btn_quality.pressed.connect(func(): toggle_quality.emit())
-	vb.add_child(btn_quality)
+	var cfg := _label("AJUSTES", 40, Color(0.8, 0.9, 1.0))
+	cfg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(cfg)
+	btn_auto = _setting_button("Golpe automático: NO", vb, toggle_auto)
+	btn_sound = _setting_button("Sonido: SI", vb, toggle_sound)
+	btn_vibrate = _setting_button("Vibración: SI", vb, toggle_vibrate)
+	btn_music = _setting_button("Música: SI", vb, toggle_music)
+	btn_sens = _setting_button("Sensibilidad de cámara: media", vb, cycle_sens)
+	btn_quality = _setting_button("Gráficos: automáticos", vb, toggle_quality)
+	btn_battery = _setting_button("Ahorro de batería: NO", vb, toggle_battery)
+	btn_ui = _setting_button("Tamaño de interfaz: normal", vb, cycle_ui)
+	btn_diag = _setting_button("Diagnóstico en pantalla: NO", vb, toggle_diag)
 	var close := _button("CERRAR", 34)
 	close.custom_minimum_size = Vector2(0, 68)
 	close.pressed.connect(func(): shop_closed.emit())
@@ -282,9 +328,19 @@ func _build_shop() -> void:
 
 # ---------- layout por cuadro ----------
 
+func apply_safe_area(l: float, t: float, r: float, b: float) -> void:
+	sm_l = l
+	sm_t = t
+	sm_r = r
+	sm_b = b
+	ui.offset_left = l
+	ui.offset_top = t
+	ui.offset_right = -r
+	ui.offset_bottom = -b
+
 func hit_center() -> Vector2:
 	var vp: Vector2 = get_viewport().get_visible_rect().size
-	return Vector2(vp.x - 150.0, vp.y - 160.0)
+	return Vector2(vp.x - 150.0 - sm_r, vp.y - 160.0 - sm_b)
 
 func hit_radius() -> float:
 	return HIT_R
@@ -308,7 +364,7 @@ func _process(_delta: float) -> void:
 		joy_base.modulate.a = 1.0
 		joy_stick.modulate.a = 1.0
 	else:
-		var c := Vector2(190.0, vp.y - 170.0)
+		var c := Vector2(190.0 + sm_l, vp.y - 170.0 - sm_b)
 		joy_base.position = c - joy_base.size * 0.5
 		joy_stick.position = c - joy_stick.size * 0.5
 		joy_base.modulate.a = 0.5
@@ -332,6 +388,9 @@ func set_touch_visible(on: bool) -> void:
 	crosshair.visible = on
 	shop_btn.visible = on
 	mm.visible = on
+	objective_label.visible = on
+	objective_bar.visible = on
+	hint_label.visible = on
 
 func set_status(credits_text: String, rate_text: String, field_text: String, field_pct: float, boost_text: String, combo_text: String, event_text: String) -> void:
 	credits_label.text = credits_text
@@ -341,6 +400,20 @@ func set_status(credits_text: String, rate_text: String, field_text: String, fie
 	boost_label.text = boost_text
 	combo_label.text = combo_text
 	event_label.text = event_text
+
+func set_objective(text: String, frac: float) -> void:
+	objective_label.text = text
+	objective_bar.value = frac
+	objective_bar.visible = text != ""
+
+func set_hint(text: String) -> void:
+	hint_label.text = text
+
+func set_diag_visible(on: bool) -> void:
+	diag_label.visible = on
+
+func set_diag(text: String) -> void:
+	diag_label.text = text
 
 func set_minimap_cells(cells: PackedByteArray, n: int, extent: float) -> void:
 	mm_cells = cells
@@ -362,6 +435,12 @@ func set_toggle_labels(sound_on: bool, vibrate_on: bool, music_on: bool, sens_na
 	btn_music.text = "Música: SI" if music_on else "Música: NO"
 	btn_sens.text = "Sensibilidad de cámara: %s" % sens_name
 	btn_quality.text = "Gráficos: %s" % quality_text
+
+func set_toggle2(auto_on: bool, battery_on: bool, diag_on: bool, ui_name: String) -> void:
+	btn_auto.text = "Golpe automático: SI" if auto_on else "Golpe automático: NO"
+	btn_battery.text = "Ahorro de batería: SI" if battery_on else "Ahorro de batería: NO"
+	btn_diag.text = "Diagnóstico en pantalla: SI" if diag_on else "Diagnóstico en pantalla: NO"
+	btn_ui.text = "Tamaño de interfaz: %s" % ui_name
 
 func flash_text(text: String, color: Color, font_size: int = 52) -> void:
 	flash_label.text = text
