@@ -19,6 +19,7 @@ static func defaults() -> Dictionary:
 		"alive_z": "",
 		"gfx_mode": 3,
 		"drones": 0,
+		"assistant": 0,
 		"obj": 0,
 		"auto_hit": false,
 		"battery": false,

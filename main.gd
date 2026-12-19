@@ -22,7 +22,12 @@ const MM_N: int = 24
 const CHUNK: float = 12.0
 const MASK_RES: int = 256
 const MAX_DRONES: int = 10
-const GROUND_SHADER: String = "shader_type spatial;\nuniform sampler2D grass_tex : source_color, filter_linear_mipmap, repeat_enable;\nuniform sampler2D mask_tex : filter_linear, repeat_disable;\nuniform float extent = 46.0;\nuniform float tile = 0.3333;\nvarying vec3 wpos;\nvoid vertex() {\n\twpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;\n}\nvoid fragment() {\n\tvec3 g = texture(grass_tex, wpos.xz * tile).rgb;\n\tvec2 uv = (wpos.xz + vec2(extent)) / (2.0 * extent);\n\tfloat m = 0.0;\n\tif (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) {\n\t\tm = texture(mask_tex, uv).r;\n\t}\n\tfloat lum = dot(g, vec3(0.33, 0.33, 0.33));\n\tvec3 cleared = vec3(0.55, 0.68, 0.3) * (0.7 + lum * 1.2);\n\tALBEDO = mix(g, cleared, m);\n\tROUGHNESS = 1.0;\n}\n"
+const DRONE_PATH: String = "res://assets/drone.glb"
+const DRONE_SCALE: float = 0.13
+const ASSISTANT_PATH: String = "res://assets/assistant.glb"
+const NAIL_PATH: String = "res://assets/nail.glb"
+const ASSISTANT_COST: Array = [15000, 60000, 250000, 1000000, 4000000, 16000000]
+const GROUND_SHADER: String = "shader_type spatial;\nuniform sampler2D grass_tex : source_color, filter_linear_mipmap, repeat_enable;\nuniform sampler2D grass_n : hint_normal, filter_linear_mipmap, repeat_enable;\nuniform sampler2D sand_tex : source_color, filter_linear_mipmap, repeat_enable;\nuniform sampler2D sand_n : hint_normal, filter_linear_mipmap, repeat_enable;\nuniform sampler2D mask_tex : filter_linear, repeat_disable;\nuniform float extent = 46.0;\nuniform float tile = 0.3333;\nvarying vec3 wpos;\nvoid vertex() {\n\twpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;\n}\nvoid fragment() {\n\tvec2 p = wpos.xz * tile;\n\tvec3 col = texture(grass_tex, p).rgb;\n\tvec3 nrm = texture(grass_n, p).rgb;\n\tvec2 uv = (wpos.xz + vec2(extent)) / (2.0 * extent);\n\tfloat m = 0.0;\n\tif (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) {\n\t\tm = texture(mask_tex, uv).r;\n\t}\n\tif (m > 0.01) {\n\t\tvec3 sd = texture(sand_tex, p * 1.3).rgb;\n\t\tvec3 sn = texture(sand_n, p * 1.3).rgb;\n\t\tcol = mix(col, sd, m);\n\t\tnrm = mix(nrm, sn, m);\n\t}\n\tALBEDO = col;\n\tNORMAL_MAP = nrm;\n\tROUGHNESS = 1.0;\n}\n"
 const OBJ_TEXT: Array = ["Clavá 10 clavos", "Mejorá tu martillo en la TIENDA", "Clavá 100 clavos", "Comprá una aplanadora", "Descubrí un clavo raro", "Limpiá la mitad del campo", "Derrotá al Clavo Colosal", "Comprá un imán de clavos", "Limpiá un campo entero", "Renacé por primera vez"]
 const OBJ_REWARD: Array = [25, 60, 150, 300, 500, 2500, 8000, 6000, 20000, 0]
 const UI_SCALES: Array = [1.0, 1.25]
@@ -107,6 +112,8 @@ var machines: Array = []
 var roller_scene: PackedScene = null
 var nature_extra: Array = []
 var nails_root: Node3D
+var nail_from_model: bool = false
+var assistant_mats: Array = []
 var ground_mat: ShaderMaterial
 var mask_img: Image
 var mask_tex: ImageTexture
@@ -196,7 +203,7 @@ func _ready() -> void:
 	_build_world()
 	_build_player()
 	_build_fx()
-	nail_mesh = _make_nail_mesh()
+	nail_mesh = _load_nail_mesh()
 	_setup_field(true)
 	_spawn_colossus()
 	hud = HudScript.new()
@@ -219,6 +226,8 @@ func _ready() -> void:
 		_spawn_machine(0)
 	for i in int(data["drones"]):
 		_spawn_machine(1)
+	if int(data["assistant"]) > 0:
+		_spawn_machine(2)
 	for i in DECO_AT.size():
 		if int(data["total_cleared"]) >= int(DECO_AT[i]):
 			_build_deco(i)
@@ -432,7 +441,22 @@ func _build_world() -> void:
 	gsh.code = GROUND_SHADER
 	ground_mat = ShaderMaterial.new()
 	ground_mat.shader = gsh
-	ground_mat.set_shader_parameter("grass_tex", _make_ground_texture())
+	var g_tex: Texture2D = _load_tex("ground_grass.jpg")
+	if g_tex == null:
+		g_tex = _make_ground_texture()
+	ground_mat.set_shader_parameter("grass_tex", g_tex)
+	var g_n: Texture2D = _load_tex("ground_grass_n.png")
+	if g_n == null:
+		g_n = _flat_tex(Color(0.5, 0.5, 1.0))
+	ground_mat.set_shader_parameter("grass_n", g_n)
+	var s_tex: Texture2D = _load_tex("ground_sand.jpg")
+	if s_tex == null:
+		s_tex = _flat_tex(Color(0.76, 0.68, 0.45))
+	ground_mat.set_shader_parameter("sand_tex", s_tex)
+	var s_n: Texture2D = _load_tex("ground_sand_n.png")
+	if s_n == null:
+		s_n = _flat_tex(Color(0.5, 0.5, 1.0))
+	ground_mat.set_shader_parameter("sand_n", s_n)
 	mask_img = Image.create(MASK_RES, MASK_RES, false, Image.FORMAT_R8)
 	mask_img.fill(Color(0.0, 0.0, 0.0))
 	mask_tex = ImageTexture.create_from_image(mask_img)
@@ -1338,6 +1362,10 @@ func _setup_field(first: bool) -> void:
 		nail_material.vertex_color_use_as_albedo = true
 		nail_material.roughness = 0.5
 		nail_material.metallic = 0.0
+		if nail_from_model:
+			var nt: Texture2D = _load_tex("nail_albedo.jpg")
+			if nt != null:
+				nail_material.albedo_texture = nt
 	if nails_root != null:
 		nails_root.queue_free()
 	nails_root = Node3D.new()
@@ -1615,6 +1643,20 @@ func _defeat_colossus() -> void:
 # ---------------------------------------------------------------- máquinas
 
 func _build_drone_model(body: Node3D, rotors: Array) -> void:
+	if ResourceLoader.exists(DRONE_PATH):
+		var dres: Resource = load(DRONE_PATH)
+		if dres is PackedScene:
+			var holder := Node3D.new()
+			holder.scale = Vector3.ONE * DRONE_SCALE
+			body.add_child(holder)
+			holder.add_child((dres as PackedScene).instantiate())
+			var glow := _mat(Color(0.3, 0.9, 1.0))
+			glow.emission_enabled = true
+			glow.emission = Color(0.3, 0.9, 1.0)
+			glow.emission_energy_multiplier = 3.0
+			_add_sphere(body, 0.05, Vector3(-0.16, -0.18, -0.1), glow)
+			_add_sphere(body, 0.05, Vector3(0.16, -0.18, -0.1), glow)
+			return
 	var shell := _mat(Color(0.2, 0.55, 0.9), 0.4, 0.3)
 	var dark := _mat(Color(0.12, 0.12, 0.14), 0.6, 0.4)
 	_add_box(body, Vector3(0.5, 0.16, 0.5), Vector3.ZERO, shell)
@@ -1632,7 +1674,7 @@ func _build_drone_model(body: Node3D, rotors: Array) -> void:
 	_add_cyl(body, 0.03, 0.4, Vector3(0.0, -0.28, 0.0), _mat(Color(0.5, 0.31, 0.14), 0.8))
 	_add_box(body, Vector3(0.22, 0.12, 0.16), Vector3(0.0, -0.5, 0.0), _mat(Color(0.6, 0.6, 0.66), 0.4, 0.8))
 
-# kind: 0 = aplanadora, 1 = dron martillador
+# kind: 0 = aplanadora, 1 = dron martillador, 2 = asistente Aiko
 func _spawn_machine(kind: int = 0) -> void:
 	var node := Node3D.new()
 	add_child(node)
@@ -1640,11 +1682,15 @@ func _spawn_machine(kind: int = 0) -> void:
 	node.add_child(body)
 	var drums: Array = []
 	var rotors: Array = []
+	var extra: Dictionary = {"hammer": null}
 	var n: int = 0
 	for mo in machines:
 		if int(mo["kind"]) == kind:
 			n += 1
-	if kind == 1:
+	if kind == 2:
+		_build_assistant_model(body, extra)
+		node.position = Vector3(1.8, 0.0, 5.8)
+	elif kind == 1:
 		_build_drone_model(body, rotors)
 		node.position = Vector3(-2.0 + 0.8 * float(n % 6), 2.6, 4.5 + 0.8 * float(n / 6))
 	else:
@@ -1665,7 +1711,66 @@ func _spawn_machine(kind: int = 0) -> void:
 			_add_cyl(body, 0.12, 0.2, Vector3(-0.3, 0.12, 0.25), _mat(Color(0.1, 0.1, 0.1), 0.9))
 			_add_cyl(body, 0.12, 0.2, Vector3(0.3, 0.12, 0.25), _mat(Color(0.1, 0.1, 0.1), 0.9))
 		node.position = Vector3(-2.4 + 1.6 * float(n % 4), 0.0, 6.5 + 1.5 * float(n / 4))
-	machines.append({"node": node, "arm": body, "drums": drums, "rotors": rotors, "kind": kind, "target": Vector3.ZERO, "has": false, "t": 0.0, "retarget": randf() * 0.5})
+	machines.append({"node": node, "arm": body, "drums": drums, "rotors": rotors, "hammer": extra["hammer"], "kind": kind, "target": Vector3.ZERO, "has": false, "t": 0.0, "retarget": randf() * 0.5})
+
+func _flat_tex(c: Color) -> ImageTexture:
+	var img := Image.create(2, 2, false, Image.FORMAT_RGB8)
+	img.fill(c)
+	return ImageTexture.create_from_image(img)
+
+func _find_mesh_instance(n: Node) -> MeshInstance3D:
+	var mi := n as MeshInstance3D
+	if mi != null and mi.mesh != null:
+		return mi
+	for c in n.get_children():
+		var r: MeshInstance3D = _find_mesh_instance(c)
+		if r != null:
+			return r
+	return null
+
+func _load_nail_mesh() -> ArrayMesh:
+	if ResourceLoader.exists(NAIL_PATH):
+		var res: Resource = load(NAIL_PATH)
+		if res is PackedScene:
+			var inst: Node = (res as PackedScene).instantiate()
+			var mi: MeshInstance3D = _find_mesh_instance(inst)
+			if mi != null and mi.mesh is ArrayMesh:
+				var m: ArrayMesh = mi.mesh
+				inst.free()
+				nail_from_model = true
+				return m
+			inst.free()
+	return _make_nail_mesh()
+
+func _build_assistant_model(body: Node3D, m_extra: Dictionary) -> void:
+	assistant_mats = []
+	if ResourceLoader.exists(ASSISTANT_PATH):
+		var res: Resource = load(ASSISTANT_PATH)
+		if res is PackedScene:
+			var inst: Node = (res as PackedScene).instantiate()
+			body.add_child(inst)
+			var mi: MeshInstance3D = _find_mesh_instance(inst)
+			if mi != null:
+				for k in mi.get_surface_override_material_count():
+					var mt: Material = mi.get_active_material(k)
+					if mt != null:
+						assistant_mats.append(mt)
+	else:
+		_add_cyl(body, 0.2, 1.4, Vector3(0.0, 0.7, 0.0), _mat(Color(0.9, 0.5, 0.7), 0.8))
+		_add_sphere(body, 0.2, Vector3(0.0, 1.55, 0.0), _mat(Color(1.0, 0.85, 0.75), 0.8))
+	# martillo en la mano derecha (ella mira hacia +Z, su derecha es -X)
+	var pivot := Node3D.new()
+	pivot.position = Vector3(-0.27, 1.0, 0.08)
+	pivot.rotation.x = -0.8
+	body.add_child(pivot)
+	_add_box(pivot, Vector3(0.05, 0.05, 1.0), Vector3(0.0, 0.0, 0.5), _mat(Color(0.5, 0.31, 0.14), 0.8))
+	_add_box(pivot, Vector3(0.16, 0.16, 0.34), Vector3(0.0, 0.0, 1.02), _mat(Color(0.6, 0.6, 0.66), 0.4, 0.8))
+	m_extra["hammer"] = pivot
+
+func _assistant_pose(m: Dictionary, ang: float) -> void:
+	var hp: Node3D = m["hammer"]
+	if hp != null:
+		hp.rotation.x = ang
 
 func _drone_cost(n: int) -> int:
 	return int(9000.0 * pow(2.0, float(n)))
@@ -1712,6 +1817,12 @@ func _update_machines(delta: float) -> void:
 			for r in m["rotors"]:
 				var rn: Node3D = r
 				rn.rotation.y += 45.0 * delta
+		elif kind == 2:
+			var alv: int = maxi(1, int(data["assistant"]))
+			var amul: float = 1.0 + 0.15 * float(alv - 1)
+			move_speed = 3.4 * amul
+			period = 1.0 / amul
+			hit_r = 1.2 + 0.3 * float(alv - 1)
 		if not bool(m["has"]):
 			m["retarget"] = float(m["retarget"]) - delta
 			if float(m["retarget"]) <= 0.0:
@@ -1733,6 +1844,10 @@ func _update_machines(delta: float) -> void:
 			if kind == 1:
 				arm.position.y = 0.0
 				arm.rotation.x = 0.12
+			elif kind == 2:
+				arm.position.y = absf(sin(t_global * 10.0)) * 0.05
+				arm.rotation.x = 0.1
+				_assistant_pose(m, -0.8)
 			else:
 				arm.position.y = absf(sin(t_global * 14.0)) * 0.012
 				var wspin: float = ROLLER_SPIN_SIGN * (move_speed / (ROLLER_DRUM_R * ROLLER_SCALE)) * delta
@@ -1743,6 +1858,11 @@ func _update_machines(delta: float) -> void:
 			m["t"] = float(m["t"]) + delta
 			if kind == 1:
 				arm.position.y = -absf(sin(float(m["t"]) / period * PI)) * 0.3
+			elif kind == 2:
+				var ph: float = clampf(float(m["t"]) / period, 0.0, 1.0)
+				arm.position.y = 0.0
+				arm.rotation.x = 0.35 * sin(ph * PI)
+				_assistant_pose(m, -1.3 + 2.4 * ph * ph)
 			else:
 				arm.rotation.z = sin(t_global * 40.0) * 0.025
 				arm.position.y = absf(sin(t_global * 30.0)) * 0.02
@@ -1915,6 +2035,12 @@ func _update_day_effects(delta: float) -> void:
 	var cc: Color = Color(1.0, 1.0, 1.0).lerp(Color(0.12, 0.14, 0.22), night)
 	cc = cc.lerp(Color(0.5, 0.52, 0.56) * (1.0 - 0.8 * night), rain * 0.7)
 	cloud_mat.albedo_color = cc
+	if assistant_mats.size() > 0:
+		var k: float = lerpf(0.4, 1.0, float(sky_ctl.day))
+		for am in assistant_mats:
+			var sm3: StandardMaterial3D = am as StandardMaterial3D
+			if sm3 != null:
+				sm3.albedo_color = Color(k, k, k)
 	clouds_root.rotation.y += delta * 0.01
 	rain_fx.emitting = rain > 0.05
 
@@ -2213,6 +2339,15 @@ func _shop_items() -> Array:
 		items.append({"id": "drone", "text": "Comprar dron martillador #%d - %s créditos" % [ndr + 1, _fmt(float(cdr))], "enabled": credits >= cdr})
 	else:
 		items.append({"id": "none", "text": "Drones al máximo (%d)" % MAX_DRONES, "enabled": false})
+	var alvl: int = int(data["assistant"])
+	if alvl == 0:
+		var ca0: int = int(ASSISTANT_COST[0])
+		items.append({"id": "assistant", "text": "Contratar a Aiko, tu asistente - %s créditos" % _fmt(float(ca0)), "enabled": credits >= ca0})
+	elif alvl < ASSISTANT_COST.size():
+		var ca1: int = int(ASSISTANT_COST[alvl])
+		items.append({"id": "assistant", "text": "Mejorar a Aiko a Nv%d - %s créditos" % [alvl + 1, _fmt(float(ca1))], "enabled": credits >= ca1})
+	else:
+		items.append({"id": "none", "text": "Aiko al máximo", "enabled": false})
 	var motor: int = int(data["motor"])
 	if motor < MOTOR_COST.size():
 		var c4: int = int(MOTOR_COST[motor])
@@ -2237,6 +2372,11 @@ func _shop_info() -> String:
 	var mask: int = int(data["found_mask"])
 	var stars: int = int(data["stars"])
 	var s: String = "Créditos: %s   Estrellas: %d (+%d%%)\nHerramienta: %s   Aplanadoras: %d   Drones: %d   Imán: Nv%d\n" % [_fmt(float(int(data["credits"]))), stars, stars * 25, str(TOOL_NAMES[int(data["tool"])]), int(data["machines"]), int(data["drones"]), int(data["magnet"])]
+	var al: int = int(data["assistant"])
+	if al > 0:
+		s += "Aiko (asistente): Nv%d\n" % al
+	else:
+		s += "Aiko (asistente): sin contratar\n"
 	s += "Clavos clavados: %d   Campos limpios: %d   Combo máx: %d   Colosales: %d\nTiempo jugado: %s\n\n" % [int(data["total_cleared"]), int(data["fields_cleared"]), int(data["best_combo"]), int(data["colossus_kills"]), _fmt_time(float(data["play_time"]))]
 	s += "Vitrina de clavos (cada raro suma +10%%):\n"
 	for t in 5:
@@ -2306,6 +2446,19 @@ func _on_shop_buy(id: String) -> void:
 					data["machines"] = n + 1
 					_spawn_machine()
 					bought = true
+		"assistant":
+			var al2: int = int(data["assistant"])
+			if al2 < ASSISTANT_COST.size():
+				var cas: int = int(ASSISTANT_COST[al2])
+				if credits >= cas:
+					data["credits"] = credits - cas
+					data["assistant"] = al2 + 1
+					if al2 == 0:
+						_spawn_machine(2)
+						hud.flash_text("¡Aiko se unió al equipo!", Color(1.0, 0.7, 0.9), 46)
+					else:
+						hud.flash_text("¡Aiko subió a Nv%d!" % (al2 + 1), Color(1.0, 0.7, 0.9), 46)
+					bought = true
 		"drone":
 			var nd2: int = int(data["drones"])
 			if nd2 < MAX_DRONES:
@@ -2359,6 +2512,7 @@ func _rebirth() -> void:
 	data["arm"] = 0
 	data["machines"] = 0
 	data["drones"] = 0
+	data["assistant"] = 0
 	data["motor"] = 0
 	data["magnet"] = 0
 	data["field_level"] = 0
