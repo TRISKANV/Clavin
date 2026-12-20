@@ -114,6 +114,8 @@ var nature_extra: Array = []
 var nails_root: Node3D
 var nail_from_model: bool = false
 var assistant_mats: Array = []
+var shots: Array = []
+var shot_mat: StandardMaterial3D
 var ground_mat: ShaderMaterial
 var mask_img: Image
 var mask_tex: ImageTexture
@@ -1682,7 +1684,7 @@ func _spawn_machine(kind: int = 0) -> void:
 	node.add_child(body)
 	var drums: Array = []
 	var rotors: Array = []
-	var extra: Dictionary = {"hammer": null}
+	var extra: Dictionary = {"hammer": null, "skel": null, "bones": {}, "pose": {}}
 	var n: int = 0
 	for mo in machines:
 		if int(mo["kind"]) == kind:
@@ -1711,7 +1713,7 @@ func _spawn_machine(kind: int = 0) -> void:
 			_add_cyl(body, 0.12, 0.2, Vector3(-0.3, 0.12, 0.25), _mat(Color(0.1, 0.1, 0.1), 0.9))
 			_add_cyl(body, 0.12, 0.2, Vector3(0.3, 0.12, 0.25), _mat(Color(0.1, 0.1, 0.1), 0.9))
 		node.position = Vector3(-2.4 + 1.6 * float(n % 4), 0.0, 6.5 + 1.5 * float(n / 4))
-	machines.append({"node": node, "arm": body, "drums": drums, "rotors": rotors, "hammer": extra["hammer"], "kind": kind, "target": Vector3.ZERO, "has": false, "t": 0.0, "retarget": randf() * 0.5})
+	machines.append({"node": node, "arm": body, "drums": drums, "rotors": rotors, "hammer": extra["hammer"], "skel": extra["skel"], "bones": extra["bones"], "pose": extra["pose"], "phase": 0.0, "side": 0, "kind": kind, "target": Vector3.ZERO, "has": false, "t": 0.0, "retarget": randf() * 0.5})
 
 func _flat_tex(c: Color) -> ImageTexture:
 	var img := Image.create(2, 2, false, Image.FORMAT_RGB8)
@@ -1742,8 +1744,19 @@ func _load_nail_mesh() -> ArrayMesh:
 			inst.free()
 	return _make_nail_mesh()
 
+func _find_skeleton(n: Node) -> Skeleton3D:
+	var sk := n as Skeleton3D
+	if sk != null:
+		return sk
+	for c in n.get_children():
+		var r: Skeleton3D = _find_skeleton(c)
+		if r != null:
+			return r
+	return null
+
 func _build_assistant_model(body: Node3D, m_extra: Dictionary) -> void:
 	assistant_mats = []
+	var names: Array = ["Spine", "UpperArmR", "LowerArmR", "HandR", "UpperArmL", "LowerArmL", "UpperLegL", "UpperLegR", "LowerLegL", "LowerLegR"]
 	if ResourceLoader.exists(ASSISTANT_PATH):
 		var res: Resource = load(ASSISTANT_PATH)
 		if res is PackedScene:
@@ -1755,22 +1768,156 @@ func _build_assistant_model(body: Node3D, m_extra: Dictionary) -> void:
 					var mt: Material = mi.get_active_material(k)
 					if mt != null:
 						assistant_mats.append(mt)
-	else:
-		_add_cyl(body, 0.2, 1.4, Vector3(0.0, 0.7, 0.0), _mat(Color(0.9, 0.5, 0.7), 0.8))
-		_add_sphere(body, 0.2, Vector3(0.0, 1.55, 0.0), _mat(Color(1.0, 0.85, 0.75), 0.8))
-	# martillo en la mano derecha (ella mira hacia +Z, su derecha es -X)
-	var pivot := Node3D.new()
-	pivot.position = Vector3(-0.27, 1.0, 0.08)
-	pivot.rotation.x = -0.8
-	body.add_child(pivot)
-	_add_box(pivot, Vector3(0.05, 0.05, 1.0), Vector3(0.0, 0.0, 0.5), _mat(Color(0.5, 0.31, 0.14), 0.8))
-	_add_box(pivot, Vector3(0.16, 0.16, 0.34), Vector3(0.0, 0.0, 1.02), _mat(Color(0.6, 0.6, 0.66), 0.4, 0.8))
-	m_extra["hammer"] = pivot
+			var sk: Skeleton3D = _find_skeleton(inst)
+			if sk != null:
+				var bones: Dictionary = {}
+				var pose: Dictionary = {}
+				for bn in names:
+					var bi: int = sk.find_bone(str(bn))
+					if bi >= 0:
+						bones[bn] = bi
+						pose[bn] = 0.0
+				m_extra["skel"] = sk
+				m_extra["bones"] = bones
+				m_extra["pose"] = pose
+				# martillo pegado a la mano derecha (sigue al hueso)
+				var hand: int = sk.find_bone("HandR")
+				if hand >= 0:
+					var ba := BoneAttachment3D.new()
+					sk.add_child(ba)
+					ba.bone_name = "HandR"
+					_add_box(ba, Vector3(0.05, 0.05, 1.0), Vector3(0.0, -0.03, 0.5), _mat(Color(0.5, 0.31, 0.14), 0.8))
+					_add_box(ba, Vector3(0.18, 0.18, 0.36), Vector3(0.0, -0.03, 1.02), _mat(Color(0.62, 0.62, 0.68), 0.4, 0.8))
+				return
+	# sin modelo: figura simple
+	_add_cyl(body, 0.2, 1.4, Vector3(0.0, 0.7, 0.0), _mat(Color(0.9, 0.5, 0.7), 0.8))
+	_add_sphere(body, 0.2, Vector3(0.0, 1.55, 0.0), _mat(Color(1.0, 0.85, 0.75), 0.8))
 
-func _assistant_pose(m: Dictionary, ang: float) -> void:
-	var hp: Node3D = m["hammer"]
-	if hp != null:
-		hp.rotation.x = ang
+# mode: 0 = corre, 1 = golpea (ph = avance del golpe 0..1), 2 = espera
+func _assistant_anim(m: Dictionary, delta: float, mode: int, ph: float, speed: float) -> void:
+	var sk: Skeleton3D = m["skel"]
+	if sk == null:
+		return
+	var arm: Node3D = m["arm"]
+	var cur: Dictionary = m["pose"]
+	var bones: Dictionary = m["bones"]
+	var tgt: Dictionary = {}
+	for bn in cur.keys():
+		tgt[bn] = 0.0
+	# brazo derecho: martillo listo
+	tgt["UpperArmR"] = -0.7
+	tgt["LowerArmR"] = -0.5
+	tgt["HandR"] = -0.3
+	var bob: float = 0.0
+	var rate: float = 16.0
+	if mode == 0:
+		m["phase"] = float(m["phase"]) + speed * delta * 2.4
+		var sn: float = sin(float(m["phase"]))
+		tgt["UpperLegL"] = -sn * 0.7
+		tgt["UpperLegR"] = sn * 0.7
+		tgt["LowerLegL"] = maxf(0.0, sn) * 0.9
+		tgt["LowerLegR"] = maxf(0.0, -sn) * 0.9
+		tgt["UpperArmL"] = sn * 0.6
+		tgt["LowerArmL"] = -0.3
+		tgt["Spine"] = 0.12
+		bob = absf(sn) * 0.05
+	elif mode == 1:
+		rate = 40.0
+		var ua: float = -0.7
+		var la: float = -0.5
+		var ha: float = -0.3
+		if ph < 0.55:
+			var k: float = smoothstep(0.0, 1.0, ph / 0.55)
+			ua = lerpf(-0.7, -1.9, k)
+			ha = -0.3
+		else:
+			var k2: float = pow((ph - 0.55) / 0.45, 2.0)
+			ua = lerpf(-1.9, -0.5, k2)
+			la = lerpf(-0.5, -0.3, k2)
+			ha = lerpf(-0.3, 1.6, k2)
+		tgt["UpperArmR"] = ua
+		tgt["LowerArmR"] = la
+		tgt["HandR"] = ha
+		var lean: float = 0.1
+		if ph > 0.55:
+			lean = 0.1 + 0.3 * ((ph - 0.55) / 0.45)
+		tgt["Spine"] = lean
+		tgt["UpperLegL"] = -0.25
+		tgt["UpperLegR"] = 0.2
+		tgt["LowerLegR"] = 0.2
+		tgt["UpperArmL"] = -0.2
+	else:
+		tgt["Spine"] = sin(t_global * 2.0) * 0.02
+		tgt["UpperArmL"] = sin(t_global * 2.0) * 0.05
+	for bn in tgt.keys():
+		if not bones.has(bn):
+			continue
+		var a: float = lerpf(float(cur[bn]), float(tgt[bn]), clampf(delta * rate, 0.0, 1.0))
+		cur[bn] = a
+		sk.set_bone_pose_rotation(int(bones[bn]), Quaternion(Vector3.RIGHT, a))
+	arm.position.y = bob
+
+func _drone_fire(m: Dictionary, node: Node3D, tgt: Vector3, r: float) -> void:
+	m["side"] = 1 - int(m["side"])
+	var sx: float = 0.27
+	if int(m["side"]) == 1:
+		sx = -0.27
+	var from: Vector3 = node.to_global(Vector3(sx, 0.05, 0.55))
+	if shot_mat == null:
+		shot_mat = _mat(Color(1.0, 0.6, 0.2))
+		shot_mat.emission_enabled = true
+		shot_mat.emission = Color(1.0, 0.55, 0.1)
+		shot_mat.emission_energy_multiplier = 4.0
+	var shot := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.05, 0.05, 0.35)
+	shot.mesh = bm
+	shot.material_override = shot_mat
+	shot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(shot)
+	shot.global_position = from
+	shot.look_at(tgt, Vector3.UP)
+	shots.append({"node": shot, "target": tgt, "r": r})
+	# destello en la boca del cañón
+	var fl := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.12
+	sm.height = 0.24
+	fl.mesh = sm
+	fl.material_override = shot_mat
+	fl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(fl)
+	fl.global_position = from
+	var tw := fl.create_tween()
+	tw.tween_property(fl, "scale", Vector3.ZERO, 0.12)
+	tw.tween_callback(fl.queue_free)
+	if tick_cooldown <= 0.0:
+		tick_cooldown = 0.08
+		_play("weak", -8.0, 1.9)
+
+func _update_shots(delta: float) -> void:
+	var k: int = 0
+	while k < shots.size():
+		var sh: Dictionary = shots[k]
+		var nd: Node3D = sh["node"]
+		var tgt: Vector3 = sh["target"]
+		var to: Vector3 = tgt - nd.global_position
+		var d: float = to.length()
+		var step: float = 32.0 * delta
+		if d <= step:
+			var res: Dictionary = _sink_area(tgt, float(sh["r"]), 1)
+			dust.global_position = tgt + Vector3(0.0, 0.1, 0.0)
+			dust.emission_sphere_radius = 0.5
+			dust.restart()
+			dust.emitting = true
+			if int(res["n"]) > 0 and tick_cooldown <= 0.0:
+				tick_cooldown = 0.08
+				_play("hit", -10.0, randf_range(1.0, 1.3))
+			nd.queue_free()
+			shots.remove_at(k)
+		else:
+			nd.global_position += to / d * step
+			k += 1
 
 func _drone_cost(n: int) -> int:
 	return int(9000.0 * pow(2.0, float(n)))
@@ -1809,10 +1956,12 @@ func _update_machines(delta: float) -> void:
 		var move_speed: float = 2.2 * spd
 		var period: float = 0.9 / spd
 		var hit_r: float = _machine_radius()
+		var stop_d: float = 0.5
 		if kind == 1:
 			move_speed = 4.5 * spd
 			period = 1.3 / spd
 			hit_r = 1.0 + 0.1 * float(int(data["motor"]))
+			stop_d = 5.5
 			node.position.y = 2.6 + sin(t_global * 3.0 + node.position.x) * 0.08
 			for r in m["rotors"]:
 				var rn: Node3D = r
@@ -1823,6 +1972,7 @@ func _update_machines(delta: float) -> void:
 			move_speed = 3.4 * amul
 			period = 1.0 / amul
 			hit_r = 1.2 + 0.3 * float(alv - 1)
+			stop_d = 1.1
 		if not bool(m["has"]):
 			m["retarget"] = float(m["retarget"]) - delta
 			if float(m["retarget"]) <= 0.0:
@@ -1831,12 +1981,14 @@ func _update_machines(delta: float) -> void:
 				if idx >= 0:
 					m["target"] = Vector3(npos[idx].x, 0.0, npos[idx].y)
 					m["has"] = true
+			if kind == 2:
+				_assistant_anim(m, delta, 2, 0.0, 0.0)
 			continue
 		var tgt: Vector3 = m["target"]
 		var to: Vector3 = tgt - node.position
 		to.y = 0.0
 		var dist: float = to.length()
-		if dist > 0.5:
+		if dist > stop_d:
 			var step: float = minf(dist, move_speed * delta)
 			node.position += to / dist * step
 			node.rotation.y = atan2(to.x, to.z)
@@ -1845,9 +1997,7 @@ func _update_machines(delta: float) -> void:
 				arm.position.y = 0.0
 				arm.rotation.x = 0.12
 			elif kind == 2:
-				arm.position.y = absf(sin(t_global * 10.0)) * 0.05
-				arm.rotation.x = 0.1
-				_assistant_pose(m, -0.8)
+				_assistant_anim(m, delta, 0, 0.0, move_speed)
 			else:
 				arm.position.y = absf(sin(t_global * 14.0)) * 0.012
 				var wspin: float = ROLLER_SPIN_SIGN * (move_speed / (ROLLER_DRUM_R * ROLLER_SCALE)) * delta
@@ -1857,12 +2007,11 @@ func _update_machines(delta: float) -> void:
 		else:
 			m["t"] = float(m["t"]) + delta
 			if kind == 1:
+				node.rotation.y = atan2(to.x, to.z)
 				arm.position.y = -absf(sin(float(m["t"]) / period * PI)) * 0.3
 			elif kind == 2:
 				var ph: float = clampf(float(m["t"]) / period, 0.0, 1.0)
-				arm.position.y = 0.0
-				arm.rotation.x = 0.35 * sin(ph * PI)
-				_assistant_pose(m, -1.3 + 2.4 * ph * ph)
+				_assistant_anim(m, delta, 1, ph, 0.0)
 			else:
 				arm.rotation.z = sin(t_global * 40.0) * 0.025
 				arm.position.y = absf(sin(t_global * 30.0)) * 0.02
@@ -1872,10 +2021,13 @@ func _update_machines(delta: float) -> void:
 			if float(m["t"]) >= period:
 				m["t"] = 0.0
 				m["has"] = false
-				var res: Dictionary = _sink_area(tgt, hit_r, 1)
-				if int(res["n"]) > 0 and tick_cooldown <= 0.0:
-					tick_cooldown = 0.2
-					_play("weak", -14.0, randf_range(1.0, 1.3))
+				if kind == 1:
+					_drone_fire(m, node, tgt, hit_r)
+				else:
+					var res: Dictionary = _sink_area(tgt, hit_r, 1)
+					if int(res["n"]) > 0 and tick_cooldown <= 0.0:
+						tick_cooldown = 0.2
+						_play("weak", -14.0, randf_range(1.0, 1.3))
 
 # ---------------------------------------------------------------- entrada táctil
 
@@ -1981,6 +2133,7 @@ func _process(delta: float) -> void:
 				combo = 0
 	_auto_quality(delta)
 	_update_sinks(delta)
+	_update_shots(delta)
 	_update_mask(delta)
 	_update_diag(delta)
 	_update_machines(delta)
@@ -2502,6 +2655,10 @@ func _on_shop_buy(id: String) -> void:
 
 func _rebirth() -> void:
 	rebirth_confirm = false
+	for sh in shots:
+		var snd: Node3D = sh["node"]
+		snd.queue_free()
+	shots.clear()
 	for m in machines:
 		var nd: Node3D = m["node"]
 		nd.queue_free()
