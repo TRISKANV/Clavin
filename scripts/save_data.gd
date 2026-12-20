@@ -26,7 +26,7 @@ static func defaults() -> Dictionary:
 		"diag": false,
 		"ui": 0,
 		"px": 0.0,
-		"pz": 7.0,
+		"pz": 9.0,
 		"yaw": 3.14159,
 		"stars": 0,
 		"mrate": 0.0,

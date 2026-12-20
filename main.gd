@@ -26,6 +26,10 @@ const DRONE_PATH: String = "res://assets/drone.glb"
 const DRONE_SCALE: float = 0.13
 const ASSISTANT_PATH: String = "res://assets/assistant.glb"
 const NAIL_PATH: String = "res://assets/nail.glb"
+const FARMHOUSE_PATH: String = "res://assets/farmhouse.glb"
+const HOUSE_SCALE: float = 0.65
+const CLAW_PATH: String = "res://assets/claw_hammer.glb"
+const DECO_OFFSETS: Array = [Vector3(1.0, 0.0, 0.4), Vector3(0.0, 0.0, 1.1), Vector3(-0.8, 0.0, 1.2), Vector3(2.0, 0.0, -0.5), Vector3(-1.8, 0.0, 0.0)]
 const ASSISTANT_COST: Array = [15000, 60000, 250000, 1000000, 4000000, 16000000]
 const GROUND_SHADER: String = "shader_type spatial;\nuniform sampler2D grass_tex : source_color, filter_linear_mipmap, repeat_enable;\nuniform sampler2D grass_n : hint_normal, filter_linear_mipmap, repeat_enable;\nuniform sampler2D sand_tex : source_color, filter_linear_mipmap, repeat_enable;\nuniform sampler2D sand_n : hint_normal, filter_linear_mipmap, repeat_enable;\nuniform sampler2D mask_tex : filter_linear, repeat_disable;\nuniform float extent = 46.0;\nuniform float tile = 0.3333;\nvarying vec3 wpos;\nvoid vertex() {\n\twpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;\n}\nvoid fragment() {\n\tvec2 p = wpos.xz * tile;\n\tvec3 col = texture(grass_tex, p).rgb;\n\tvec3 nrm = texture(grass_n, p).rgb;\n\tvec2 uv = (wpos.xz + vec2(extent)) / (2.0 * extent);\n\tfloat m = 0.0;\n\tif (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) {\n\t\tm = texture(mask_tex, uv).r;\n\t}\n\tif (m > 0.01) {\n\t\tvec3 sd = texture(sand_tex, p * 1.3).rgb;\n\t\tvec3 sn = texture(sand_n, p * 1.3).rgb;\n\t\tcol = mix(col, sd, m);\n\t\tnrm = mix(nrm, sn, m);\n\t}\n\tALBEDO = col;\n\tNORMAL_MAP = nrm;\n\tROUGHNESS = 1.0;\n}\n"
 const OBJ_TEXT: Array = ["Clavá 10 clavos", "Mejorá tu martillo en la TIENDA", "Clavá 100 clavos", "Comprá una aplanadora", "Descubrí un clavo raro", "Limpiá la mitad del campo", "Derrotá al Clavo Colosal", "Comprá un imán de clavos", "Limpiá un campo entero", "Renacé por primera vez"]
@@ -115,6 +119,9 @@ var nails_root: Node3D
 var nail_from_model: bool = false
 var assistant_mats: Array = []
 var shots: Array = []
+var house_meshes: Array = []
+var hammer_parts: Array = []
+var claw_node: Node3D
 var shot_mat: StandardMaterial3D
 var ground_mat: ShaderMaterial
 var mask_img: Image
@@ -493,6 +500,48 @@ func _build_world() -> void:
 	add_child(ring)
 
 func _build_house() -> void:
+	house_meshes = []
+	if ResourceLoader.exists(FARMHOUSE_PATH):
+		var res: Resource = load(FARMHOUSE_PATH)
+		if res is PackedScene:
+			var inst: Node3D = (res as PackedScene).instantiate() as Node3D
+			if inst != null:
+				inst.scale = Vector3.ONE * HOUSE_SCALE
+				add_child(inst)
+				var meshes: Array = []
+				_collect_meshes(inst, meshes)
+				glass_mat = null
+				for mo in meshes:
+					var mi: MeshInstance3D = mo
+					house_meshes.append(mi)
+					for k in mi.mesh.get_surface_count():
+						var mt: StandardMaterial3D = mi.get_active_material(k) as StandardMaterial3D
+						if mt == null:
+							continue
+						var nm: String = mt.resource_name
+						mt.metallic = minf(mt.metallic, 0.3)
+						if nm.contains("window_glass"):
+							mt.emission_enabled = true
+							mt.emission = Color(0.95, 0.85, 0.55)
+							mt.emission_energy_multiplier = 0.4
+							glass_mat = mt
+						elif nm.contains("lamp_glow"):
+							mt.emission_enabled = true
+							mt.emission = Color(1.0, 0.8, 0.4)
+							mt.emission_energy_multiplier = 2.0
+				if glass_mat == null:
+					glass_mat = _mat(Color(0.6, 0.8, 1.0), 0.2)
+					glass_mat.emission_enabled = true
+				porch_light = OmniLight3D.new()
+				porch_light.position = Vector3(-1.3, 2.6, 2.6)
+				porch_light.light_color = Color(1.0, 0.85, 0.55)
+				porch_light.light_energy = 0.0
+				porch_light.omni_range = 9.0
+				add_child(porch_light)
+				return
+	_build_house_simple()
+
+func _build_house_simple() -> void:
 	var house := Node3D.new()
 	add_child(house)
 	_add_box(house, Vector3(5.0, 2.6, 4.0), Vector3(0.0, 1.3, 0.0), _mat(Color(0.92, 0.85, 0.7), 0.9))
@@ -824,7 +873,7 @@ func _build_rocks(tex: Texture2D) -> void:
 
 func _build_vitrina() -> void:
 	var root := Node3D.new()
-	root.position = Vector3(4.4, 0.0, 3.2)
+	root.position = Vector3(2.2, 0.0, 5.4)
 	root.rotation_degrees = Vector3(0.0, -25.0, 0.0)
 	add_child(root)
 	_add_box(root, Vector3(1.5, 0.8, 0.5), Vector3(0.0, 0.4, 0.0), _mat(Color(0.45, 0.3, 0.17), 0.8))
@@ -857,6 +906,7 @@ func _build_deco(i: int) -> void:
 		return
 	deco_built[i] = true
 	var root := Node3D.new()
+	root.position = DECO_OFFSETS[i]
 	add_child(root)
 	match i:
 		0:
@@ -918,8 +968,9 @@ func _build_player() -> void:
 	hammer.rotation_degrees = Vector3(REST_ROT, 0.0, -6.0)
 	cam.add_child(hammer)
 	var wood_mat := _mat(Color(0.5, 0.31, 0.14), 0.7)
-	_add_box(hammer, Vector3(0.09, 1.0, 0.09), Vector3(0.0, 0.5, 0.0), wood_mat)
-	_add_box(hammer, Vector3(0.115, 0.32, 0.115), Vector3(0.0, 0.14, 0.0), _mat(Color(0.12, 0.12, 0.14), 0.9))
+	hammer_parts.append(_add_box(hammer, Vector3(0.09, 1.0, 0.09), Vector3(0.0, 0.5, 0.0), wood_mat))
+	hammer_parts.append(_add_box(hammer, Vector3(0.115, 0.32, 0.115), Vector3(0.0, 0.14, 0.0), _mat(Color(0.12, 0.12, 0.14), 0.9)))
+	claw_node = _attach_claw_model(hammer, 3.3, 0)
 	hammer_head = Node3D.new()
 	hammer_head.position = Vector3(0.0, 1.0, 0.0)
 	hammer.add_child(hammer_head)
@@ -928,6 +979,13 @@ func _build_player() -> void:
 func _build_head(lvl: int) -> void:
 	for c in hammer_head.get_children():
 		c.queue_free()
+	var use_claw: bool = lvl == 0 and claw_node != null
+	if claw_node != null:
+		claw_node.visible = use_claw
+	for hp in hammer_parts:
+		var hn: Node3D = hp
+		hn.visible = not use_claw
+	hammer_head.visible = not use_claw
 	var wood := _mat(Color(0.55, 0.36, 0.18), 0.8)
 	match lvl:
 		0:
@@ -1059,6 +1117,12 @@ func _apply_quality() -> void:
 			sun.shadow_enabled = false
 			vp.msaa_3d = Viewport.MSAA_DISABLED
 			vp.scaling_3d_scale = 0.7
+	for hm in house_meshes:
+		var hmi: MeshInstance3D = hm
+		if gfx_level >= 2:
+			hmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		else:
+			hmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if grass_mi != null:
 		grass_mi.visible = gfx_level >= 1
 	if flowers_mi != null:
@@ -1270,7 +1334,7 @@ func _setup_field(first: bool) -> void:
 	var level: int = int(data["field_level"])
 	var n: int = mini(9000 + 4000 * level, 28000)
 	field_n = n
-	field_radius = sqrt(float(n) / (1.6 * PI) + 25.0)
+	field_radius = sqrt(float(n) / (1.6 * PI) + 64.0)
 	sink_idx = PackedInt32Array()
 	sink_t = PackedFloat32Array()
 	var rng := RandomNumberGenerator.new()
@@ -1305,7 +1369,7 @@ func _setup_field(first: bool) -> void:
 
 	for i in n:
 		var a: float = rng.randf() * TAU
-		var r: float = sqrt(lerpf(25.0, field_radius * field_radius, rng.randf()))
+		var r: float = sqrt(lerpf(64.0, field_radius * field_radius, rng.randf()))
 		var pos := Vector2(cos(a) * r, sin(a) * r)
 		var rmul: float = 1.0 + r / 40.0 + 0.3 * float(level)
 		var roll: float = rng.randf()
@@ -1715,6 +1779,44 @@ func _spawn_machine(kind: int = 0) -> void:
 		node.position = Vector3(-2.4 + 1.6 * float(n % 4), 0.0, 6.5 + 1.5 * float(n / 4))
 	machines.append({"node": node, "arm": body, "drums": drums, "rotors": rotors, "hammer": extra["hammer"], "skel": extra["skel"], "bones": extra["bones"], "pose": extra["pose"], "phase": 0.0, "side": 0, "kind": kind, "target": Vector3.ZERO, "has": false, "t": 0.0, "retarget": randf() * 0.5})
 
+func _collect_meshes(n: Node, out: Array) -> void:
+	var mi := n as MeshInstance3D
+	if mi != null and mi.mesh != null:
+		out.append(mi)
+	for c in n.get_children():
+		_collect_meshes(c, out)
+
+# Martillo de uña del modelo. mode 0 = en primera persona (mango +Y, cara hacia -Z),
+# mode 1 = en la mano de Aiko (mango +Z, cara hacia -Y).
+func _attach_claw_model(parent: Node3D, sc: float, mode: int) -> Node3D:
+	if not ResourceLoader.exists(CLAW_PATH):
+		return null
+	var res: Resource = load(CLAW_PATH)
+	if not (res is PackedScene):
+		return null
+	var inst: Node3D = (res as PackedScene).instantiate() as Node3D
+	if inst == null:
+		return null
+	var bs: Basis
+	var org: Vector3
+	if mode == 0:
+		bs = Basis(Vector3(0.0, 1.0, 0.0) * sc, Vector3(1.0, 0.0, 0.0) * sc, Vector3(0.0, 0.0, -1.0) * sc)
+		org = Vector3(-0.015 * sc, 0.166 * sc, 0.0)
+	else:
+		bs = Basis(Vector3(0.0, 0.0, 1.0) * sc, Vector3(-1.0, 0.0, 0.0) * sc, Vector3(0.0, -1.0, 0.0) * sc)
+		org = Vector3(0.015 * sc, 0.0, 0.166 * sc)
+	inst.transform = Transform3D(bs, org)
+	parent.add_child(inst)
+	var meshes: Array = []
+	_collect_meshes(inst, meshes)
+	for mo in meshes:
+		var mi: MeshInstance3D = mo
+		for k in mi.mesh.get_surface_count():
+			var mt: StandardMaterial3D = mi.get_active_material(k) as StandardMaterial3D
+			if mt != null:
+				mt.metallic = 0.3
+	return inst
+
 func _flat_tex(c: Color) -> ImageTexture:
 	var img := Image.create(2, 2, false, Image.FORMAT_RGB8)
 	img.fill(c)
@@ -1786,8 +1888,10 @@ func _build_assistant_model(body: Node3D, m_extra: Dictionary) -> void:
 					var ba := BoneAttachment3D.new()
 					sk.add_child(ba)
 					ba.bone_name = "HandR"
-					_add_box(ba, Vector3(0.05, 0.05, 1.0), Vector3(0.0, -0.03, 0.5), _mat(Color(0.5, 0.31, 0.14), 0.8))
-					_add_box(ba, Vector3(0.18, 0.18, 0.36), Vector3(0.0, -0.03, 1.02), _mat(Color(0.62, 0.62, 0.68), 0.4, 0.8))
+					var claw: Node3D = _attach_claw_model(ba, 3.0, 1)
+					if claw == null:
+						_add_box(ba, Vector3(0.05, 0.05, 1.0), Vector3(0.0, -0.03, 0.5), _mat(Color(0.5, 0.31, 0.14), 0.8))
+						_add_box(ba, Vector3(0.18, 0.18, 0.36), Vector3(0.0, -0.03, 1.02), _mat(Color(0.62, 0.62, 0.68), 0.4, 0.8))
 				return
 	# sin modelo: figura simple
 	_add_cyl(body, 0.2, 1.4, Vector3(0.0, 0.7, 0.0), _mat(Color(0.9, 0.5, 0.7), 0.8))
@@ -2246,8 +2350,8 @@ func _move_player(delta: float) -> void:
 	var maxr: float = field_radius + 6.0
 	if flat.length() > maxr:
 		flat = flat.normalized() * maxr
-	var hx: float = 3.1
-	var hz: float = 2.6
+	var hx: float = 5.3
+	var hz: float = 3.5
 	if absf(flat.x) < hx and absf(flat.y) < hz:
 		var px: float = hx - absf(flat.x)
 		var pz: float = hz - absf(flat.y)
