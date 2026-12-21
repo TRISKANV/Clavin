@@ -3,6 +3,7 @@ extends Node3D
 const Sfx = preload("res://scripts/sfx.gd")
 const SaveData = preload("res://scripts/save_data.gd")
 const HudScript = preload("res://scripts/hud.gd")
+const HouseCol = preload("res://scripts/house_collision.gd")
 const SkyScript = preload("res://scripts/sky.gd")
 
 enum State { MENU, PLAYING, SHOP }
@@ -27,9 +28,10 @@ const DRONE_SCALE: float = 0.13
 const ASSISTANT_PATH: String = "res://assets/assistant.glb"
 const NAIL_PATH: String = "res://assets/nail.glb"
 const FARMHOUSE_PATH: String = "res://assets/farmhouse.glb"
-const HOUSE_SCALE: float = 0.65
+const HOUSE_SCALE: float = 1.0
 const CLAW_PATH: String = "res://assets/claw_hammer.glb"
-const DECO_OFFSETS: Array = [Vector3(1.0, 0.0, 0.4), Vector3(0.0, 0.0, 1.1), Vector3(-0.8, 0.0, 1.2), Vector3(2.0, 0.0, -0.5), Vector3(-1.8, 0.0, 0.0)]
+const DECO_OFFSETS: Array = [Vector3(3.4, 0.0, 3.3), Vector3(-2.0, 0.0, 4.2), Vector3(-3.1, 0.0, 3.6), Vector3(4.4, 0.0, 2.5), Vector3(-4.2, 0.0, 2.5)]
+const NAIL_FREE_R2: float = 110.25
 const ASSISTANT_COST: Array = [15000, 60000, 250000, 1000000, 4000000, 16000000]
 const GROUND_SHADER: String = "shader_type spatial;\nuniform sampler2D grass_tex : source_color, filter_linear_mipmap, repeat_enable;\nuniform sampler2D grass_n : hint_normal, filter_linear_mipmap, repeat_enable;\nuniform sampler2D sand_tex : source_color, filter_linear_mipmap, repeat_enable;\nuniform sampler2D sand_n : hint_normal, filter_linear_mipmap, repeat_enable;\nuniform sampler2D mask_tex : filter_linear, repeat_disable;\nuniform float extent = 46.0;\nuniform float tile = 0.3333;\nvarying vec3 wpos;\nvoid vertex() {\n\twpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;\n}\nvoid fragment() {\n\tvec2 p = wpos.xz * tile;\n\tvec3 col = texture(grass_tex, p).rgb;\n\tvec3 nrm = texture(grass_n, p).rgb;\n\tvec2 uv = (wpos.xz + vec2(extent)) / (2.0 * extent);\n\tfloat m = 0.0;\n\tif (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) {\n\t\tm = texture(mask_tex, uv).r;\n\t}\n\tif (m > 0.01) {\n\t\tvec3 sd = texture(sand_tex, p * 1.3).rgb;\n\t\tvec3 sn = texture(sand_n, p * 1.3).rgb;\n\t\tcol = mix(col, sd, m);\n\t\tnrm = mix(nrm, sn, m);\n\t}\n\tALBEDO = col;\n\tNORMAL_MAP = nrm;\n\tROUGHNESS = 1.0;\n}\n"
 const OBJ_TEXT: Array = ["Clavá 10 clavos", "Mejorá tu martillo en la TIENDA", "Clavá 100 clavos", "Comprá una aplanadora", "Descubrí un clavo raro", "Limpiá la mitad del campo", "Derrotá al Clavo Colosal", "Comprá un imán de clavos", "Limpiá un campo entero", "Renacé por primera vez"]
@@ -120,6 +122,7 @@ var nail_from_model: bool = false
 var assistant_mats: Array = []
 var shots: Array = []
 var house_meshes: Array = []
+var house_grid: PackedByteArray = PackedByteArray()
 var hammer_parts: Array = []
 var claw_node: Node3D
 var shot_mat: StandardMaterial3D
@@ -210,6 +213,7 @@ func _ready() -> void:
 		if rres is PackedScene:
 			roller_scene = rres
 	_build_world()
+	_load_house_grid()
 	_build_player()
 	_build_fx()
 	nail_mesh = _load_nail_mesh()
@@ -242,6 +246,8 @@ func _ready() -> void:
 			_build_deco(i)
 	_update_vitrina()
 	player.position = Vector3(float(data["px"]), 0.0, float(data["pz"]))
+	if _house_blocked(player.position.x, player.position.z):
+		player.position = Vector3(0.0, 0.0, 8.0)
 	yaw = float(data["yaw"])
 	_apply_look()
 	_apply_quality()
@@ -533,7 +539,7 @@ func _build_house() -> void:
 					glass_mat = _mat(Color(0.6, 0.8, 1.0), 0.2)
 					glass_mat.emission_enabled = true
 				porch_light = OmniLight3D.new()
-				porch_light.position = Vector3(-1.3, 2.6, 2.6)
+				porch_light.position = Vector3(-2.0, 2.8, 3.6)
 				porch_light.light_color = Color(1.0, 0.85, 0.55)
 				porch_light.light_energy = 0.0
 				porch_light.omni_range = 9.0
@@ -873,7 +879,7 @@ func _build_rocks(tex: Texture2D) -> void:
 
 func _build_vitrina() -> void:
 	var root := Node3D.new()
-	root.position = Vector3(2.2, 0.0, 5.4)
+	root.position = Vector3(3.0, 0.0, 7.8)
 	root.rotation_degrees = Vector3(0.0, -25.0, 0.0)
 	add_child(root)
 	_add_box(root, Vector3(1.5, 0.8, 0.5), Vector3(0.0, 0.4, 0.0), _mat(Color(0.45, 0.3, 0.17), 0.8))
@@ -1334,7 +1340,7 @@ func _setup_field(first: bool) -> void:
 	var level: int = int(data["field_level"])
 	var n: int = mini(9000 + 4000 * level, 28000)
 	field_n = n
-	field_radius = sqrt(float(n) / (1.6 * PI) + 64.0)
+	field_radius = sqrt(float(n) / (1.6 * PI) + NAIL_FREE_R2)
 	sink_idx = PackedInt32Array()
 	sink_t = PackedFloat32Array()
 	var rng := RandomNumberGenerator.new()
@@ -1369,7 +1375,7 @@ func _setup_field(first: bool) -> void:
 
 	for i in n:
 		var a: float = rng.randf() * TAU
-		var r: float = sqrt(lerpf(64.0, field_radius * field_radius, rng.randf()))
+		var r: float = sqrt(lerpf(NAIL_FREE_R2, field_radius * field_radius, rng.randf()))
 		var pos := Vector2(cos(a) * r, sin(a) * r)
 		var rmul: float = 1.0 + r / 40.0 + 0.3 * float(level)
 		var roll: float = rng.randf()
@@ -1755,10 +1761,10 @@ func _spawn_machine(kind: int = 0) -> void:
 			n += 1
 	if kind == 2:
 		_build_assistant_model(body, extra)
-		node.position = Vector3(1.8, 0.0, 5.8)
+		node.position = Vector3(1.8, 0.0, 6.9)
 	elif kind == 1:
 		_build_drone_model(body, rotors)
-		node.position = Vector3(-2.0 + 0.8 * float(n % 6), 2.6, 4.5 + 0.8 * float(n / 6))
+		node.position = Vector3(-2.0 + 0.8 * float(n % 6), 2.6, 6.8 + 0.8 * float(n / 6))
 	else:
 		if roller_scene != null:
 			var holder := Node3D.new()
@@ -1776,7 +1782,7 @@ func _spawn_machine(kind: int = 0) -> void:
 			_add_box(body, Vector3(0.6, 0.4, 0.8), Vector3(0.0, 0.35, 0.0), body_mat)
 			_add_cyl(body, 0.12, 0.2, Vector3(-0.3, 0.12, 0.25), _mat(Color(0.1, 0.1, 0.1), 0.9))
 			_add_cyl(body, 0.12, 0.2, Vector3(0.3, 0.12, 0.25), _mat(Color(0.1, 0.1, 0.1), 0.9))
-		node.position = Vector3(-2.4 + 1.6 * float(n % 4), 0.0, 6.5 + 1.5 * float(n / 4))
+		node.position = Vector3(-2.4 + 1.6 * float(n % 4), 0.0, 8.2 + 1.5 * float(n / 4))
 	machines.append({"node": node, "arm": body, "drums": drums, "rotors": rotors, "hammer": extra["hammer"], "skel": extra["skel"], "bones": extra["bones"], "pose": extra["pose"], "phase": 0.0, "side": 0, "kind": kind, "target": Vector3.ZERO, "has": false, "t": 0.0, "retarget": randf() * 0.5})
 
 func _collect_meshes(n: Node, out: Array) -> void:
@@ -2094,7 +2100,11 @@ func _update_machines(delta: float) -> void:
 		var dist: float = to.length()
 		if dist > stop_d:
 			var step: float = minf(dist, move_speed * delta)
+			var prev_pos: Vector3 = node.position
 			node.position += to / dist * step
+			if kind != 1 and _house_blocked(node.position.x, node.position.z):
+				node.position = prev_pos
+				m["has"] = false
 			node.rotation.y = atan2(to.x, to.z)
 			arm.rotation = Vector3.ZERO
 			if kind == 1:
@@ -2340,34 +2350,53 @@ func _move_player(delta: float) -> void:
 	var fwd: Vector3 = -player.global_transform.basis.z
 	var right: Vector3 = player.global_transform.basis.x
 	var dir: Vector3 = right * move.x + fwd * (-move.y)
-	player.position += dir * WALK_SPEED * delta
+	var old: Vector3 = player.position
+	var np_x: float = old.x + dir.x * WALK_SPEED * delta
+	var np_z: float = old.z + dir.z * WALK_SPEED * delta
+	if _house_blocked(np_x, old.z):
+		np_x = old.x
+	if _house_blocked(np_x, np_z):
+		np_z = old.z
+	var flat := Vector2(np_x, np_z)
+	var maxr: float = field_radius + 6.0
+	if flat.length() > maxr:
+		flat = flat.normalized() * maxr
+	player.position.x = flat.x
+	player.position.z = flat.y
+	player.position.y = lerpf(player.position.y, _ground_height(flat.x, flat.y), clampf(delta * 12.0, 0.0, 1.0))
 	if walk_amount > 0.1:
 		step_timer += delta * walk_amount
 		if step_timer >= 0.5:
 			step_timer = 0.0
 			_play("step", -14.0, randf_range(0.85, 1.2))
-	var flat := Vector2(player.position.x, player.position.z)
-	var maxr: float = field_radius + 6.0
-	if flat.length() > maxr:
-		flat = flat.normalized() * maxr
-	var hx: float = 5.3
-	var hz: float = 3.5
-	if absf(flat.x) < hx and absf(flat.y) < hz:
-		var px: float = hx - absf(flat.x)
-		var pz: float = hz - absf(flat.y)
-		if px < pz:
-			var sx: float = 1.0
-			if flat.x < 0.0:
-				sx = -1.0
-			flat.x = sx * hx
-		else:
-			var sz: float = 1.0
-			if flat.y < 0.0:
-				sz = -1.0
-			flat.y = sz * hz
-	player.position.x = flat.x
-	player.position.z = flat.y
 	cam.position.y = EYE_H + sin(t_global * 9.0) * 0.03 * walk_amount
+
+func _load_house_grid() -> void:
+	var raw: PackedByteArray = Marshalls.base64_to_raw(HouseCol.DATA)
+	var total: int = HouseCol.W * HouseCol.H
+	house_grid = PackedByteArray()
+	house_grid.resize(total)
+	for i in total:
+		house_grid[i] = (int(raw[i >> 3]) >> (7 - (i & 7))) & 1
+
+# true si el punto (x, z) del mundo esta dentro de la casa (pared, baranda, banco...)
+func _house_blocked(wx: float, wz: float) -> bool:
+	if house_grid.size() == 0:
+		return false
+	var gx: int = floori((wx / HOUSE_SCALE - HouseCol.X0) / HouseCol.CELL)
+	var gz: int = floori((wz / HOUSE_SCALE - HouseCol.Z0) / HouseCol.CELL)
+	if gx < 0 or gx >= HouseCol.W or gz < 0 or gz >= HouseCol.H:
+		return false
+	return house_grid[gz * HouseCol.W + gx] == 1
+
+# altura del piso: el porche esta 0,5 m arriba, con una rampa corta en el borde
+func _ground_height(wx: float, wz: float) -> float:
+	var mx: float = wx / HOUSE_SCALE
+	var mz: float = wz / HOUSE_SCALE
+	var dx: float = maxf(maxf(HouseCol.DECK_X0 - mx, mx - HouseCol.DECK_X1), 0.0)
+	var dz: float = maxf(maxf(HouseCol.DECK_Z0 - mz, mz - HouseCol.DECK_Z1), 0.0)
+	var d: float = maxf(dx, dz)
+	return HouseCol.DECK_H * HOUSE_SCALE * (1.0 - clampf(d / 0.35, 0.0, 1.0))
 
 func _aim_point() -> Vector3:
 	var from: Vector3 = cam.global_position
