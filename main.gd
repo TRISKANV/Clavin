@@ -31,6 +31,9 @@ const FARMHOUSE_PATH: String = "res://assets/farmhouse.glb"
 const HOUSE_SCALE: float = 1.0
 const CLAW_PATH: String = "res://assets/claw_hammer.glb"
 const MALLET_PATH: String = "res://assets/hammer_mallet.glb"
+const SHIRT_PATH: String = "res://assets/shirt_basic.glb"
+const SHIRT_UNLOCK_LEVEL: int = 2
+const AIKO_SWEATER_SURFACE: int = 5
 const DECO_OFFSETS: Array = [Vector3(3.4, 0.0, 3.3), Vector3(-2.0, 0.0, 4.2), Vector3(-3.1, 0.0, 3.6), Vector3(4.4, 0.0, 2.5), Vector3(-4.2, 0.0, 2.5)]
 const NAIL_FREE_R2: float = 110.25
 const ASSISTANT_COST: Array = [15000, 60000, 250000, 1000000, 4000000, 16000000]
@@ -1923,6 +1926,8 @@ func _build_assistant_model(body: Node3D, m_extra: Dictionary) -> void:
 				m_extra["skel"] = sk
 				m_extra["bones"] = bones
 				m_extra["pose"] = pose
+				m_extra["body_mi"] = mi
+				_attach_shirt(body, mi, m_extra)
 				# martillo pegado a la mano derecha (sigue al hueso)
 				var hand: int = sk.find_bone("HandR")
 				if hand >= 0:
@@ -1939,6 +1944,46 @@ func _build_assistant_model(body: Node3D, m_extra: Dictionary) -> void:
 	_add_sphere(body, 0.2, Vector3(0.0, 1.55, 0.0), _mat(Color(1.0, 0.85, 0.75), 0.8))
 
 # mode: 0 = corre, 1 = golpea (ph = avance del golpe 0..1), 2 = espera
+func _attach_shirt(body: Node3D, body_mi: MeshInstance3D, m_extra: Dictionary) -> void:
+	m_extra["shirt_sk"] = null
+	m_extra["shirt_bones"] = {}
+	if not ResourceLoader.exists(SHIRT_PATH):
+		return
+	var res: Resource = load(SHIRT_PATH)
+	if not (res is PackedScene):
+		return
+	var inst: Node = (res as PackedScene).instantiate()
+	body.add_child(inst)
+	var shirt_sk: Skeleton3D = _find_skeleton(inst)
+	if shirt_sk == null:
+		return
+	var names: Array = ["Spine", "Chest", "Neck", "UpperArmR", "LowerArmR", "UpperArmL", "LowerArmL"]
+	var bones: Dictionary = {}
+	for bn in names:
+		var bi: int = shirt_sk.find_bone(str(bn))
+		if bi >= 0:
+			bones[bn] = bi
+	m_extra["shirt_sk"] = shirt_sk
+	m_extra["shirt_bones"] = bones
+	m_extra["shirt_on"] = int(data["assistant"]) >= SHIRT_UNLOCK_LEVEL
+	_set_shirt_visible(m_extra, m_extra["shirt_on"])
+
+func _set_shirt_visible(m: Dictionary, on: bool) -> void:
+	m["shirt_on"] = on
+	var shirt_sk: Skeleton3D = m.get("shirt_sk")
+	if shirt_sk != null:
+		shirt_sk.visible = on
+	var body_mi: MeshInstance3D = m.get("body_mi")
+	if body_mi != null:
+		if on:
+			var tmat := StandardMaterial3D.new()
+			tmat.albedo_color = Color(1.0, 1.0, 1.0, 0.0)
+			tmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			tmat.no_depth_test = false
+			body_mi.set_surface_override_material(AIKO_SWEATER_SURFACE, tmat)
+		else:
+			body_mi.set_surface_override_material(AIKO_SWEATER_SURFACE, null)
+
 func _assistant_anim(m: Dictionary, delta: float, mode: int, ph: float, speed: float) -> void:
 	var sk: Skeleton3D = m["skel"]
 	if sk == null:
@@ -1994,12 +2039,17 @@ func _assistant_anim(m: Dictionary, delta: float, mode: int, ph: float, speed: f
 	else:
 		tgt["Spine"] = sin(t_global * 2.0) * 0.02
 		tgt["UpperArmL"] = sin(t_global * 2.0) * 0.05
+	var shirt_sk: Skeleton3D = m.get("shirt_sk")
+	var shirt_bones: Dictionary = m.get("shirt_bones", {})
 	for bn in tgt.keys():
 		if not bones.has(bn):
 			continue
 		var a: float = lerpf(float(cur[bn]), float(tgt[bn]), clampf(delta * rate, 0.0, 1.0))
 		cur[bn] = a
-		sk.set_bone_pose_rotation(int(bones[bn]), Quaternion(Vector3.RIGHT, a))
+		var q := Quaternion(Vector3.RIGHT, a)
+		sk.set_bone_pose_rotation(int(bones[bn]), q)
+		if shirt_sk != null and bool(m.get("shirt_on", false)) and shirt_bones.has(bn):
+			shirt_sk.set_bone_pose_rotation(int(shirt_bones[bn]), q)
 	arm.position.y = bob
 
 func _drone_fire(m: Dictionary, node: Node3D, tgt: Vector3, r: float) -> void:
@@ -2779,6 +2829,11 @@ func _on_shop_buy(id: String) -> void:
 						hud.flash_text("¡Aiko se unió al equipo!", Color(1.0, 0.7, 0.9), 46)
 					else:
 						hud.flash_text("¡Aiko subió a Nv%d!" % (al2 + 1), Color(1.0, 0.7, 0.9), 46)
+					if al2 + 1 == SHIRT_UNLOCK_LEVEL:
+						for mo in machines:
+							if int(mo["kind"]) == 2:
+								_set_shirt_visible(mo, true)
+						hud.flash_text("¡Aiko tiene remera nueva!", Color(0.8, 0.9, 1.0), 40)
 					bought = true
 		"drone":
 			var nd2: int = int(data["drones"])
