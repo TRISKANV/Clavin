@@ -30,6 +30,7 @@ const NAIL_PATH: String = "res://assets/nail.glb"
 const FARMHOUSE_PATH: String = "res://assets/farmhouse.glb"
 const HOUSE_SCALE: float = 1.0
 const CLAW_PATH: String = "res://assets/claw_hammer.glb"
+const MALLET_PATH: String = "res://assets/hammer_mallet.glb"
 const DECO_OFFSETS: Array = [Vector3(3.4, 0.0, 3.3), Vector3(-2.0, 0.0, 4.2), Vector3(-3.1, 0.0, 3.6), Vector3(4.4, 0.0, 2.5), Vector3(-4.2, 0.0, 2.5)]
 const NAIL_FREE_R2: float = 110.25
 const ASSISTANT_COST: Array = [15000, 60000, 250000, 1000000, 4000000, 16000000]
@@ -531,6 +532,9 @@ func _build_house() -> void:
 							mt.emission = Color(0.95, 0.85, 0.55)
 							mt.emission_energy_multiplier = 0.4
 							glass_mat = mt
+						elif nm.contains("trim_white"):
+							mt.albedo_color = Color(0.92, 0.91, 0.87)
+							mt.roughness = 0.75
 						elif nm.contains("lamp_glow"):
 							mt.emission_enabled = true
 							mt.emission = Color(1.0, 0.8, 0.4)
@@ -977,10 +981,13 @@ func _build_player() -> void:
 	hammer_parts.append(_add_box(hammer, Vector3(0.09, 1.0, 0.09), Vector3(0.0, 0.5, 0.0), wood_mat))
 	hammer_parts.append(_add_box(hammer, Vector3(0.115, 0.32, 0.115), Vector3(0.0, 0.14, 0.0), _mat(Color(0.12, 0.12, 0.14), 0.9)))
 	claw_node = _attach_claw_model(hammer, 3.3, 0)
+	_no_clip(hammer)
 	hammer_head = Node3D.new()
 	hammer_head.position = Vector3(0.0, 1.0, 0.0)
 	hammer.add_child(hammer_head)
 	head_mat = _mat(Color(0.5, 0.5, 0.55), 0.3, 0.85)
+	head_mat.no_depth_test = true
+	head_mat.render_priority = 10
 
 func _build_head(lvl: int) -> void:
 	for c in hammer_head.get_children():
@@ -1001,11 +1008,19 @@ func _build_head(lvl: int) -> void:
 			var claw := _add_box(hammer_head, Vector3(0.1, 0.09, 0.3), Vector3(0.0, -0.02, 0.3), head_mat)
 			claw.rotation_degrees = Vector3(-18.0, 0.0, 0.0)
 		1:
-			var mallet := _add_cyl(hammer_head, 0.14, 0.44, Vector3.ZERO, wood)
-			mallet.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-			for sz in [-0.17, 0.17]:
-				var band := _add_cyl(hammer_head, 0.15, 0.04, Vector3(0.0, 0.0, float(sz)), head_mat)
-				band.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+			if ResourceLoader.exists(MALLET_PATH):
+				var mres: Resource = load(MALLET_PATH)
+				if mres is PackedScene:
+					var mholder := Node3D.new()
+					mholder.rotation_degrees = Vector3(0.0, 0.0, 90.0)
+					mholder.scale = Vector3.ONE * 2.6
+					mholder.position = Vector3(0.0, -0.08, 0.0)
+					hammer_head.add_child(mholder)
+					mholder.add_child((mres as PackedScene).instantiate())
+				else:
+					_build_mallet_boxes(wood)
+			else:
+				_build_mallet_boxes(wood)
 		2:
 			_add_box(hammer_head, Vector3(0.26, 0.24, 0.5), Vector3.ZERO, head_mat)
 			for sz2 in [-0.26, 0.26]:
@@ -1036,6 +1051,13 @@ func _build_head(lvl: int) -> void:
 			gold_mat.emission_energy_multiplier = 1.5
 			_add_box(hammer_head, Vector3(0.4, 0.1, 0.5), Vector3(0.0, 0.22, 0.0), gold_mat)
 
+func _build_mallet_boxes(wood: StandardMaterial3D) -> void:
+	var mallet := _add_cyl(hammer_head, 0.14, 0.44, Vector3.ZERO, wood)
+	mallet.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+	for sz in [-0.17, 0.17]:
+		var band := _add_cyl(hammer_head, 0.15, 0.04, Vector3(0.0, 0.0, float(sz)), head_mat)
+		band.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+
 func _apply_hammer_skin() -> void:
 	var lvl: int = clampi(int(data["tool"]), 0, TOOL_RADIUS.size() - 1)
 	head_mat.albedo_color = HEAD_COLORS[lvl]
@@ -1044,6 +1066,7 @@ func _apply_hammer_skin() -> void:
 	head_mat.emission_energy_multiplier = 1.0
 	hammer_head.scale = Vector3.ONE * (1.0 + 0.1 * float(lvl))
 	_build_head(lvl)
+	_no_clip(hammer)
 
 func _build_fx() -> void:
 	dust = _make_particles(Color(0.55, 0.45, 0.3), 18, 3.0, 0.07, 9.0, false)
@@ -1125,7 +1148,7 @@ func _apply_quality() -> void:
 			vp.scaling_3d_scale = 0.7
 	for hm in house_meshes:
 		var hmi: MeshInstance3D = hm
-		if gfx_level >= 2:
+		if gfx_level >= 1:
 			hmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		else:
 			hmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1821,12 +1844,24 @@ func _attach_claw_model(parent: Node3D, sc: float, mode: int) -> Node3D:
 			var mt: StandardMaterial3D = mi.get_active_material(k) as StandardMaterial3D
 			if mt != null:
 				mt.metallic = 0.3
+	_no_clip(inst)
 	return inst
 
 func _flat_tex(c: Color) -> ImageTexture:
 	var img := Image.create(2, 2, false, Image.FORMAT_RGB8)
 	img.fill(c)
 	return ImageTexture.create_from_image(img)
+
+func _no_clip(n: Node) -> void:
+	var mi := n as MeshInstance3D
+	if mi != null:
+		for k in mi.mesh.get_surface_count():
+			var mt: StandardMaterial3D = mi.get_active_material(k) as StandardMaterial3D
+			if mt != null:
+				mt.no_depth_test = true
+				mt.render_priority = 10
+	for c in n.get_children():
+		_no_clip(c)
 
 func _find_mesh_instance(n: Node) -> MeshInstance3D:
 	var mi := n as MeshInstance3D
