@@ -34,6 +34,9 @@ const MALLET_PATH: String = "res://assets/hammer_mallet.glb"
 const SHIRT_PATH: String = "res://assets/shirt_basic.glb"
 const SHIRT_UNLOCK_LEVEL: int = 2
 const AIKO_SWEATER_SURFACE: int = 5
+const AIKO_BENCH_POS: Vector3 = Vector3(-5.36, 0.0, 2.8)
+const AIKO_SEAT_Y: float = 0.94
+const NIGHT_SLEEP_THRESHOLD: float = 0.6
 const DECO_OFFSETS: Array = [Vector3(3.4, 0.0, 3.3), Vector3(-2.0, 0.0, 4.2), Vector3(-3.1, 0.0, 3.6), Vector3(4.4, 0.0, 2.5), Vector3(-4.2, 0.0, 2.5)]
 const NAIL_FREE_R2: float = 110.25
 const ASSISTANT_COST: Array = [15000, 60000, 250000, 1000000, 4000000, 16000000]
@@ -1902,7 +1905,7 @@ func _find_skeleton(n: Node) -> Skeleton3D:
 
 func _build_assistant_model(body: Node3D, m_extra: Dictionary) -> void:
 	assistant_mats = []
-	var names: Array = ["Spine", "UpperArmR", "LowerArmR", "HandR", "UpperArmL", "LowerArmL", "UpperLegL", "UpperLegR", "LowerLegL", "LowerLegR"]
+	var names: Array = ["Spine", "Head", "UpperArmR", "LowerArmR", "HandR", "UpperArmL", "LowerArmL", "UpperLegL", "UpperLegR", "LowerLegL", "LowerLegR"]
 	if ResourceLoader.exists(ASSISTANT_PATH):
 		var res: Resource = load(ASSISTANT_PATH)
 		if res is PackedScene:
@@ -2036,6 +2039,18 @@ func _assistant_anim(m: Dictionary, delta: float, mode: int, ph: float, speed: f
 		tgt["UpperLegR"] = 0.2
 		tgt["LowerLegR"] = 0.2
 		tgt["UpperArmL"] = -0.2
+	elif mode == 3:
+		rate = 5.0
+		tgt["UpperLegL"] = -1.3
+		tgt["UpperLegR"] = -1.3
+		tgt["LowerLegL"] = 1.3
+		tgt["LowerLegR"] = 1.3
+		tgt["Spine"] = 0.15
+		tgt["UpperArmL"] = 0.25
+		tgt["UpperArmR"] = 0.25
+		tgt["LowerArmL"] = -0.25
+		tgt["LowerArmR"] = -0.25
+		tgt["Head"] = 0.55 + sin(t_global * 1.1) * 0.04
 	else:
 		tgt["Spine"] = sin(t_global * 2.0) * 0.02
 		tgt["UpperArmL"] = sin(t_global * 2.0) * 0.05
@@ -2051,6 +2066,73 @@ func _assistant_anim(m: Dictionary, delta: float, mode: int, ph: float, speed: f
 		if shirt_sk != null and bool(m.get("shirt_on", false)) and shirt_bones.has(bn):
 			shirt_sk.set_bone_pose_rotation(int(shirt_bones[bn]), q)
 	arm.position.y = bob
+
+func _update_aiko(m: Dictionary, node: Node3D, arm: Node3D, delta: float) -> void:
+	var alv: int = maxi(1, int(data["assistant"]))
+	var amul: float = 1.0 + 0.15 * float(alv - 1)
+	var move_speed: float = 3.4 * amul
+	var period: float = 1.0 / amul
+	var hit_r: float = 1.2 + 0.3 * float(alv - 1)
+	var is_night: bool = float(sky_ctl.night) > NIGHT_SLEEP_THRESHOLD
+	if is_night != bool(m.get("sleeping", false)):
+		m["sleeping"] = is_night
+		m["has"] = false
+		m["t"] = 0.0
+	if bool(m["sleeping"]):
+		var to2: Vector3 = AIKO_BENCH_POS - node.position
+		to2.y = 0.0
+		var d2: float = to2.length()
+		if d2 > 0.25:
+			var step2: float = minf(d2, move_speed * delta)
+			var prev2: Vector3 = node.position
+			node.position += to2 / d2 * step2
+			if _house_blocked(node.position.x, node.position.z):
+				node.position = prev2
+			node.rotation.y = atan2(to2.x, to2.z)
+			node.position.y = _ground_height(node.position.x, node.position.z)
+			_assistant_anim(m, delta, 0, 0.0, move_speed)
+		else:
+			node.position.x = AIKO_BENCH_POS.x
+			node.position.z = AIKO_BENCH_POS.z
+			node.position.y = AIKO_SEAT_Y
+			node.rotation.y = 0.0
+			_assistant_anim(m, delta, 3, 0.0, 0.0)
+		return
+	node.position.y = _ground_height(node.position.x, node.position.z)
+	if not bool(m["has"]):
+		m["retarget"] = float(m["retarget"]) - delta
+		if float(m["retarget"]) <= 0.0:
+			m["retarget"] = 0.5
+			var idx: int = _pick_target(node.position)
+			if idx >= 0:
+				m["target"] = Vector3(npos[idx].x, 0.0, npos[idx].y)
+				m["has"] = true
+		_assistant_anim(m, delta, 2, 0.0, 0.0)
+		return
+	var tgt: Vector3 = m["target"]
+	var to: Vector3 = tgt - node.position
+	to.y = 0.0
+	var dist: float = to.length()
+	if dist > 1.1:
+		var step: float = minf(dist, move_speed * delta)
+		var prev_pos: Vector3 = node.position
+		node.position += to / dist * step
+		if _house_blocked(node.position.x, node.position.z):
+			node.position = prev_pos
+			m["has"] = false
+		node.rotation.y = atan2(to.x, to.z)
+		_assistant_anim(m, delta, 0, 0.0, move_speed)
+	else:
+		m["t"] = float(m["t"]) + delta
+		var ph: float = clampf(float(m["t"]) / period, 0.0, 1.0)
+		_assistant_anim(m, delta, 1, ph, 0.0)
+		if float(m["t"]) >= period:
+			m["t"] = 0.0
+			m["has"] = false
+			var res: Dictionary = _sink_area(tgt, hit_r, 1)
+			if int(res["n"]) > 0 and tick_cooldown <= 0.0:
+				tick_cooldown = 0.2
+				_play("weak", -14.0, randf_range(1.0, 1.3))
 
 func _drone_fire(m: Dictionary, node: Node3D, tgt: Vector3, r: float) -> void:
 	m["side"] = 1 - int(m["side"])
@@ -2148,6 +2230,9 @@ func _update_machines(delta: float) -> void:
 		var node: Node3D = m["node"]
 		var arm: Node3D = m["arm"]
 		var kind: int = int(m["kind"])
+		if kind == 2:
+			_update_aiko(m, node, arm, delta)
+			continue
 		var move_speed: float = 2.2 * spd
 		var period: float = 0.9 / spd
 		var hit_r: float = _machine_radius()
@@ -2161,13 +2246,6 @@ func _update_machines(delta: float) -> void:
 			for r in m["rotors"]:
 				var rn: Node3D = r
 				rn.rotation.y += 45.0 * delta
-		elif kind == 2:
-			var alv: int = maxi(1, int(data["assistant"]))
-			var amul: float = 1.0 + 0.15 * float(alv - 1)
-			move_speed = 3.4 * amul
-			period = 1.0 / amul
-			hit_r = 1.2 + 0.3 * float(alv - 1)
-			stop_d = 1.1
 		if not bool(m["has"]):
 			m["retarget"] = float(m["retarget"]) - delta
 			if float(m["retarget"]) <= 0.0:
@@ -2176,8 +2254,6 @@ func _update_machines(delta: float) -> void:
 				if idx >= 0:
 					m["target"] = Vector3(npos[idx].x, 0.0, npos[idx].y)
 					m["has"] = true
-			if kind == 2:
-				_assistant_anim(m, delta, 2, 0.0, 0.0)
 			continue
 		var tgt: Vector3 = m["target"]
 		var to: Vector3 = tgt - node.position
@@ -2195,8 +2271,6 @@ func _update_machines(delta: float) -> void:
 			if kind == 1:
 				arm.position.y = 0.0
 				arm.rotation.x = 0.12
-			elif kind == 2:
-				_assistant_anim(m, delta, 0, 0.0, move_speed)
 			else:
 				arm.position.y = absf(sin(t_global * 14.0)) * 0.012
 				var wspin: float = ROLLER_SPIN_SIGN * (move_speed / (ROLLER_DRUM_R * ROLLER_SCALE)) * delta
@@ -2208,9 +2282,6 @@ func _update_machines(delta: float) -> void:
 			if kind == 1:
 				node.rotation.y = atan2(to.x, to.z)
 				arm.position.y = -absf(sin(float(m["t"]) / period * PI)) * 0.3
-			elif kind == 2:
-				var ph: float = clampf(float(m["t"]) / period, 0.0, 1.0)
-				_assistant_anim(m, delta, 1, ph, 0.0)
 			else:
 				arm.rotation.z = sin(t_global * 40.0) * 0.025
 				arm.position.y = absf(sin(t_global * 30.0)) * 0.02
