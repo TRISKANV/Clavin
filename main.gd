@@ -173,7 +173,7 @@ var cloud_mat: StandardMaterial3D
 var clouds_root: Node3D
 var grass_mi: MultiMeshInstance3D
 var flowers_mi: MultiMeshInstance3D
-var rain_fx: CPUParticles3D
+var rain_fx: GPUParticles3D
 
 # economía / eventos
 var income_acc: float = 0.0
@@ -198,8 +198,8 @@ var rebirth_confirm: bool = false
 var offline_text: String = ""
 
 # efectos / audio
-var dust: CPUParticles3D
-var sparks: CPUParticles3D
+var dust: GPUParticles3D
+var sparks: GPUParticles3D
 var players: Array[AudioStreamPlayer] = []
 var player_idx: int = 0
 var streams: Dictionary = {}
@@ -1079,21 +1079,23 @@ func _apply_hammer_skin() -> void:
 func _build_fx() -> void:
 	dust = _make_particles(Color(0.55, 0.45, 0.3), 18, 3.0, 0.07, 9.0, false)
 	sparks = _make_particles(Color(1.0, 0.85, 0.4), 22, 5.0, 0.04, 8.0, true)
-	rain_fx = CPUParticles3D.new()
+	rain_fx = GPUParticles3D.new()
 	rain_fx.emitting = false
 	rain_fx.amount = 450
 	rain_fx.lifetime = 0.75
 	rain_fx.local_coords = false
-	rain_fx.direction = Vector3(0.0, -1.0, 0.0)
-	rain_fx.spread = 2.0
-	rain_fx.initial_velocity_min = 11.0
-	rain_fx.initial_velocity_max = 13.0
-	rain_fx.gravity = Vector3.ZERO
-	rain_fx.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	rain_fx.emission_box_extents = Vector3(10.0, 0.1, 10.0)
+	var rpm := ParticleProcessMaterial.new()
+	rpm.direction = Vector3(0.0, -1.0, 0.0)
+	rpm.spread = 2.0
+	rpm.initial_velocity_min = 11.0
+	rpm.initial_velocity_max = 13.0
+	rpm.gravity = Vector3.ZERO
+	rpm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	rpm.emission_box_extents = Vector3(10.0, 0.1, 10.0)
+	rain_fx.process_material = rpm
 	var rmesh := BoxMesh.new()
 	rmesh.size = Vector3(0.012, 0.5, 0.012)
-	rain_fx.mesh = rmesh
+	rain_fx.draw_pass_1 = rmesh
 	var rmat := StandardMaterial3D.new()
 	rmat.albedo_color = Color(0.8, 0.9, 1.0, 0.5)
 	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -1103,23 +1105,25 @@ func _build_fx() -> void:
 	rain_fx.position = Vector3(0.0, 9.0, 0.0)
 	player.add_child(rain_fx)
 
-func _make_particles(col: Color, amount: int, speed: float, size: float, grav: float, glow: bool) -> CPUParticles3D:
-	var p := CPUParticles3D.new()
+func _make_particles(col: Color, amount: int, speed: float, size: float, grav: float, glow: bool) -> GPUParticles3D:
+	var p := GPUParticles3D.new()
 	p.emitting = false
 	p.one_shot = true
 	p.amount = amount
 	p.lifetime = 0.6
 	p.explosiveness = 1.0
-	p.direction = Vector3(0.0, 1.0, 0.0)
-	p.spread = 60.0
-	p.initial_velocity_min = speed * 0.4
-	p.initial_velocity_max = speed
-	p.gravity = Vector3(0.0, -grav, 0.0)
-	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
-	p.emission_sphere_radius = 0.3
+	var pm := ParticleProcessMaterial.new()
+	pm.direction = Vector3(0.0, 1.0, 0.0)
+	pm.spread = 60.0
+	pm.initial_velocity_min = speed * 0.4
+	pm.initial_velocity_max = speed
+	pm.gravity = Vector3(0.0, -grav, 0.0)
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	pm.emission_sphere_radius = 0.3
+	p.process_material = pm
 	var bm := BoxMesh.new()
 	bm.size = Vector3(size, size, size)
-	p.mesh = bm
+	p.draw_pass_1 = bm
 	var m := _mat(col, 0.7)
 	if glow:
 		m.emission_enabled = true
@@ -2202,7 +2206,7 @@ func _update_shots(delta: float) -> void:
 		if d <= step:
 			var res: Dictionary = _sink_area(tgt, float(sh["r"]), 1)
 			dust.global_position = tgt + Vector3(0.0, 0.1, 0.0)
-			dust.emission_sphere_radius = 0.5
+			(dust.process_material as ParticleProcessMaterial).emission_sphere_radius = 0.5
 			dust.restart()
 			dust.emitting = true
 			if int(res["n"]) > 0 and tick_cooldown <= 0.0:
@@ -2631,7 +2635,7 @@ func _impact() -> void:
 	_hit_colossus(p)
 
 	dust.global_position = p + Vector3(0.0, 0.1, 0.0)
-	dust.emission_sphere_radius = maxf(0.2, r * 0.8)
+	(dust.process_material as ParticleProcessMaterial).emission_sphere_radius = maxf(0.2, r * 0.8)
 	dust.restart()
 	dust.emitting = true
 	if n > 0:
