@@ -39,6 +39,8 @@ const AIKO_SEAT_Y: float = 0.94
 const NIGHT_SLEEP_THRESHOLD: float = 0.6
 const DECO_OFFSETS: Array = [Vector3(3.4, 0.0, 3.3), Vector3(-2.0, 0.0, 4.2), Vector3(-3.1, 0.0, 3.6), Vector3(4.4, 0.0, 2.5), Vector3(-4.2, 0.0, 2.5)]
 const NAIL_FREE_R2: float = 110.25
+const NAIL_PITCH: float = 0.17
+const NAIL_DENSITY: float = 1.0 / (NAIL_PITCH * NAIL_PITCH)
 const ASSISTANT_COST: Array = [15000, 60000, 250000, 1000000, 4000000, 16000000]
 const GROUND_SHADER: String = "shader_type spatial;\nuniform sampler2D grass_tex : source_color, filter_linear_mipmap, repeat_enable;\nuniform sampler2D grass_n : hint_normal, filter_linear_mipmap, repeat_enable;\nuniform sampler2D sand_tex : source_color, filter_linear_mipmap, repeat_enable;\nuniform sampler2D sand_n : hint_normal, filter_linear_mipmap, repeat_enable;\nuniform sampler2D mask_tex : filter_linear, repeat_disable;\nuniform float extent = 46.0;\nuniform float tile = 0.3333;\nvarying vec3 wpos;\nvoid vertex() {\n\twpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;\n}\nvoid fragment() {\n\tvec2 p = wpos.xz * tile;\n\tvec3 col = texture(grass_tex, p).rgb;\n\tvec3 nrm = texture(grass_n, p).rgb;\n\tvec2 uv = (wpos.xz + vec2(extent)) / (2.0 * extent);\n\tfloat m = 0.0;\n\tif (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) {\n\t\tm = texture(mask_tex, uv).r;\n\t}\n\tif (m > 0.01) {\n\t\tvec3 sd = texture(sand_tex, p * 1.3).rgb;\n\t\tvec3 sn = texture(sand_n, p * 1.3).rgb;\n\t\tcol = mix(col, sd, m);\n\t\tnrm = mix(nrm, sn, m);\n\t}\n\tALBEDO = col;\n\tNORMAL_MAP = nrm;\n\tROUGHNESS = 1.0;\n}\n"
 const OBJ_TEXT: Array = ["Clavá 10 clavos", "Mejorá tu martillo en la TIENDA", "Clavá 100 clavos", "Comprá una aplanadora", "Descubrí un clavo raro", "Limpiá la mitad del campo", "Derrotá al Clavo Colosal", "Comprá un imán de clavos", "Limpiá un campo entero", "Renacé por primera vez"]
@@ -1367,13 +1369,30 @@ func _make_nail_mesh() -> ArrayMesh:
 
 func _setup_field(first: bool) -> void:
 	var level: int = int(data["field_level"])
-	var n: int = mini(9000 + 4000 * level, 28000)
-	field_n = n
-	field_radius = sqrt(float(n) / (1.6 * PI) + NAIL_FREE_R2)
+	var inner_r: float = sqrt(NAIL_FREE_R2)
+	var target_n: int = mini(9000 + 4000 * level, 28000)
+	field_radius = sqrt(inner_r * inner_r + float(target_n) * NAIL_PITCH * NAIL_PITCH / PI)
 	sink_idx = PackedInt32Array()
 	sink_t = PackedFloat32Array()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(data["field_seed"])
+
+	# Grilla de clavos pegados unos a otros (como Billion Nails), en vez de
+	# esparcirlos al azar: recorremos filas y columnas separadas por
+	# NAIL_PITCH, con una pequeña variación para que no se vea robótico,
+	# y nos quedamos con los puntos dentro del anillo del campo.
+	var pts: Array = []
+	var half: int = int(ceil(field_radius / NAIL_PITCH)) + 1
+	for gz in range(-half, half + 1):
+		var row_off: float = (float(gz % 2) * 0.5) * NAIL_PITCH
+		for gx in range(-half, half + 1):
+			var px: float = float(gx) * NAIL_PITCH + row_off + rng.randf_range(-0.3, 0.3) * NAIL_PITCH
+			var pz: float = float(gz) * NAIL_PITCH + rng.randf_range(-0.3, 0.3) * NAIL_PITCH
+			var r0: float = sqrt(px * px + pz * pz)
+			if r0 >= inner_r and r0 <= field_radius:
+				pts.append(Vector2(px, pz))
+	var n: int = pts.size()
+	field_n = n
 	npos = PackedVector2Array()
 	npos.resize(n)
 	ntype = PackedByteArray()
@@ -1403,9 +1422,8 @@ func _setup_field(first: bool) -> void:
 	mask_dirty = true
 
 	for i in n:
-		var a: float = rng.randf() * TAU
-		var r: float = sqrt(lerpf(NAIL_FREE_R2, field_radius * field_radius, rng.randf()))
-		var pos := Vector2(cos(a) * r, sin(a) * r)
+		var pos: Vector2 = pts[i]
+		var r: float = pos.length()
 		var rmul: float = 1.0 + r / 40.0 + 0.3 * float(level)
 		var roll: float = rng.randf()
 		var t: int = 0
@@ -1419,7 +1437,7 @@ func _setup_field(first: bool) -> void:
 			t = 1
 		var tilt: float = rng.randf_range(0.0, 0.35)
 		var yw: float = rng.randf() * TAU
-		var sc: float = float(NAIL_SCALE[t]) * rng.randf_range(0.85, 1.25)
+		var sc: float = float(NAIL_SCALE[t]) * rng.randf_range(0.85, 1.1)
 		var hgt: float = rng.randf_range(0.8, 1.35)
 		var b: Basis = Basis(Vector3.UP, yw) * Basis(Vector3.RIGHT, tilt) * Basis.from_scale(Vector3(sc, sc * hgt, sc))
 		bases.append(b)
@@ -3021,7 +3039,7 @@ func _update_minimap_cells() -> void:
 	var cell_size: float = extent * 2.0 / float(MM_N)
 	var out := PackedByteArray()
 	out.resize(MM_N * MM_N)
-	var denom: float = maxf(6.0, 1.6 * cell_size * cell_size)
+	var denom: float = maxf(6.0, NAIL_DENSITY * 0.25 * cell_size * cell_size)
 	for k in mm_counts.size():
 		out[k] = clampi(int(float(mm_counts[k]) / denom * 255.0), 0, 255)
 	hud.set_minimap_cells(out, MM_N, extent)
