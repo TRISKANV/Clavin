@@ -47,7 +47,7 @@ const OBJ_TEXT: Array = ["Clavá 10 clavos", "Mejorá tu martillo en la TIENDA",
 const OBJ_REWARD: Array = [25, 60, 150, 300, 500, 2500, 8000, 6000, 20000, 0]
 const UI_SCALES: Array = [1.0, 1.25]
 const UI_NAMES: Array = ["normal", "grande"]
-const NORMAL_PALETTE: Array = [Color(0.62, 0.66, 0.74), Color(0.48, 0.46, 0.5), Color(0.9, 0.55, 0.3), Color(0.68, 0.4, 0.26), Color(0.55, 0.6, 0.68)]
+const NORMAL_PALETTE: Array = [Color(0.68, 0.7, 0.74), Color(0.6, 0.62, 0.66), Color(0.74, 0.76, 0.78), Color(0.55, 0.57, 0.6)]
 const ROLLER_PATH: String = "res://assets/road_roller.glb"
 const ROLLER_SCALE: float = 1.6
 const ROLLER_YAW: float = -90.0
@@ -1370,7 +1370,7 @@ func _make_nail_mesh() -> ArrayMesh:
 func _setup_field(first: bool) -> void:
 	var level: int = int(data["field_level"])
 	var inner_r: float = sqrt(NAIL_FREE_R2)
-	var target_n: int = mini(9000 + 4000 * level, 28000)
+	var target_n: int = mini(42000 + 9000 * level, 95000)
 	field_radius = sqrt(inner_r * inner_r + float(target_n) * NAIL_PITCH * NAIL_PITCH / PI)
 	sink_idx = PackedInt32Array()
 	sink_t = PackedFloat32Array()
@@ -1435,10 +1435,10 @@ func _setup_field(first: bool) -> void:
 			t = 2
 		elif roll < 0.0845 * rmul:
 			t = 1
-		var tilt: float = rng.randf_range(0.0, 0.35)
+		var tilt: float = rng.randf_range(0.0, 0.12)
 		var yw: float = rng.randf() * TAU
 		var sc: float = float(NAIL_SCALE[t]) * rng.randf_range(0.85, 1.1)
-		var hgt: float = rng.randf_range(0.8, 1.35)
+		var hgt: float = rng.randf_range(1.0, 1.4)
 		var b: Basis = Basis(Vector3.UP, yw) * Basis(Vector3.RIGHT, tilt) * Basis.from_scale(Vector3(sc, sc * hgt, sc))
 		bases.append(b)
 		var col: Color = NAIL_COLORS[t]
@@ -1446,7 +1446,7 @@ func _setup_field(first: bool) -> void:
 			col = Color.from_hsv(rng.randf(), 0.75, 1.0)
 		elif t == 0:
 			col = NORMAL_PALETTE[rng.randi() % NORMAL_PALETTE.size()]
-			col = col.darkened(rng.randf_range(0.0, 0.2))
+			col = col.darkened(rng.randf_range(0.0, 0.1))
 		cols[i] = col
 		npos[i] = pos
 		ntype[i] = t
@@ -1500,7 +1500,7 @@ func _setup_field(first: bool) -> void:
 		mi.multimesh = mm
 		mi.material_override = nail_material
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.visibility_range_end = 95.0
+		mi.visibility_range_end = 135.0
 		mi.position = Vector3(chunk_centers[c].x, 0.0, chunk_centers[c].y)
 		nails_root.add_child(mi)
 		chunk_mms.append(mm)
