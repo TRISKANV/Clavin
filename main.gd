@@ -26,7 +26,6 @@ const MAX_DRONES: int = 10
 const DRONE_PATH: String = "res://assets/drone.glb"
 const DRONE_SCALE: float = 0.13
 const ASSISTANT_PATH: String = "res://assets/assistant.glb"
-const NAIL_PATH: String = "res://assets/nail.glb"
 const FARMHOUSE_PATH: String = "res://assets/farmhouse.glb"
 const HOUSE_SCALE: float = 1.0
 const CLAW_PATH: String = "res://assets/claw_hammer.glb"
@@ -37,6 +36,11 @@ const AIKO_SWEATER_SURFACE: int = 5
 const AIKO_BENCH_POS: Vector3 = Vector3(-5.36, 0.0, 2.8)
 const AIKO_SEAT_Y: float = 0.94
 const NIGHT_SLEEP_THRESHOLD: float = 0.6
+const AIKO_SAFE_R: float = 14.0
+const AIKO_WP1: Vector3 = Vector3(-2.5, 0.0, 6.0)
+const AIKO_WP2: Vector3 = Vector3(-2.5, 0.0, 4.3)
+const AIKO_WP3: Vector3 = Vector3(-2.5, 0.0, 3.3)
+const AIKO_BENCH_APPROACH: Vector3 = Vector3(-5.36, 0.0, 3.3)
 const DECO_OFFSETS: Array = [Vector3(3.4, 0.0, 3.3), Vector3(-2.0, 0.0, 4.2), Vector3(-3.1, 0.0, 3.6), Vector3(4.4, 0.0, 2.5), Vector3(-4.2, 0.0, 2.5)]
 const NAIL_FREE_R2: float = 110.25
 const NAIL_PITCH: float = 0.17
@@ -127,7 +131,6 @@ var machines: Array = []
 var roller_scene: PackedScene = null
 var nature_extra: Array = []
 var nails_root: Node3D
-var nail_from_model: bool = false
 var assistant_mats: Array = []
 var shots: Array = []
 var house_meshes: Array = []
@@ -1307,67 +1310,46 @@ func _add_tri_oriented(st: SurfaceTool, p0: Vector3, p1: Vector3, p2: Vector3, n
 	st.add_vertex(q2)
 
 func _make_nail_mesh() -> ArrayMesh:
-	# Clavo torcido y grueso: tramo recto, codo, tramo doblado y cabeza redonda
-	var segs: int = 5
-	var bend: float = 0.55
-	var up := Vector3(0.0, 1.0, 0.0)
-	var d2 := Vector3(0.0, cos(bend), sin(bend))
-	var mid: Vector3 = (up + d2).normalized()
-	var p1 := Vector3(0.0, 0.2, 0.0)
-	var p2: Vector3 = p1 + d2 * 0.22
-	var pts: Array = [Vector3.ZERO, p1, p2, p2, p2 + d2 * 0.03]
-	var dirs: Array = [up, mid, d2, d2, d2]
-	var radii: Array = [0.026, 0.026, 0.022, 0.072, 0.072]
-	var white := Color(1.0, 1.0, 1.0)
-	var cols: Array = [Color(0.6, 0.4, 0.28), Color(0.78, 0.72, 0.7), Color(0.95, 0.95, 0.97), white, white]
-	var ring_p: Array = []
-	var ring_n: Array = []
-	for k in 5:
-		var dir: Vector3 = dirs[k]
-		var pk: Vector3 = pts[k]
-		var u: Vector3 = dir.cross(Vector3.RIGHT).normalized()
-		var v: Vector3 = dir.cross(u).normalized()
-		var rp := PackedVector3Array()
-		var rn := PackedVector3Array()
-		for j in segs:
-			var ang: float = TAU * float(j) / float(segs)
-			var off: Vector3 = u * cos(ang) + v * sin(ang)
-			rp.append(pk + off * float(radii[k]))
-			rn.append(off)
-		ring_p.append(rp)
-		ring_n.append(rn)
+	# Clavo derecho, con vástago fino y una cabeza ancha y chata encima,
+	# como en la referencia: nada de curvas raras, solo anillos simples.
+	var segs: int = 6
+	var shaft_r: float = 0.017
+	var head_r: float = 0.078
+	var shaft_top: float = 0.31
+	var head_bottom: float = 0.316
+	var head_top: float = 0.336
+	var shaft_col := Color(0.8, 0.8, 0.82)
+	var head_col := Color(0.86, 0.86, 0.88)
+
+	var dirs: PackedVector3Array = PackedVector3Array()
+	for j in segs:
+		var ang: float = TAU * float(j) / float(segs)
+		dirs.append(Vector3(cos(ang), 0.0, sin(ang)))
+	var ring0 := PackedVector3Array()
+	var ring1 := PackedVector3Array()
+	var ring2 := PackedVector3Array()
+	var ring3 := PackedVector3Array()
+	for j in segs:
+		ring0.append(Vector3(dirs[j].x * shaft_r, 0.0, dirs[j].z * shaft_r))
+		ring1.append(Vector3(dirs[j].x * shaft_r, shaft_top, dirs[j].z * shaft_r))
+		ring2.append(Vector3(dirs[j].x * head_r, head_bottom, dirs[j].z * head_r))
+		ring3.append(Vector3(dirs[j].x * head_r, head_top, dirs[j].z * head_r))
+
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for k in 4:
-		var pa: PackedVector3Array = ring_p[k]
-		var pb: PackedVector3Array = ring_p[k + 1]
-		var na: PackedVector3Array = ring_n[k]
-		var nb: PackedVector3Array = ring_n[k + 1]
-		var ca: Color = cols[k]
-		var cb: Color = cols[k + 1]
-		var shoulder: bool = k == 2
-		for j in segs:
-			var j2: int = (j + 1) % segs
-			var va: Vector3 = pa[j]
-			var vb: Vector3 = pa[j2]
-			var vc: Vector3 = pb[j]
-			var vd: Vector3 = pb[j2]
-			var n_a: Vector3 = na[j]
-			var n_b: Vector3 = na[j2]
-			var n_c: Vector3 = nb[j]
-			var n_d: Vector3 = nb[j2]
-			if shoulder:
-				n_a = -d2
-				n_b = -d2
-				n_c = -d2
-				n_d = -d2
-			_add_tri_oriented(st, va, vc, vb, n_a, n_c, n_b, ca, cb, ca)
-			_add_tri_oriented(st, vb, vc, vd, n_b, n_c, n_d, ca, cb, cb)
-	var top_c: Vector3 = pts[4]
-	var rp4: PackedVector3Array = ring_p[4]
 	for j in segs:
-		var j3: int = (j + 1) % segs
-		_add_tri_oriented(st, top_c, rp4[j], rp4[j3], d2, d2, d2, white, white, white)
+		var j2: int = (j + 1) % segs
+		# vástago: normales radiales
+		_add_tri_oriented(st, ring0[j], ring1[j], ring0[j2], dirs[j], dirs[j], dirs[j2], shaft_col, shaft_col, shaft_col)
+		_add_tri_oriented(st, ring1[j], ring1[j2], ring0[j2], dirs[j], dirs[j2], dirs[j2], shaft_col, shaft_col, shaft_col)
+		# base de la cabeza: casi plana, mira hacia abajo
+		_add_tri_oriented(st, ring1[j], ring2[j], ring1[j2], Vector3.DOWN, Vector3.DOWN, Vector3.DOWN, shaft_col, head_col, shaft_col)
+		_add_tri_oriented(st, ring1[j2], ring2[j], ring2[j2], Vector3.DOWN, Vector3.DOWN, Vector3.DOWN, shaft_col, head_col, head_col)
+		# canto de la cabeza: normales radiales
+		_add_tri_oriented(st, ring2[j], ring3[j], ring2[j2], dirs[j], dirs[j], dirs[j2], head_col, head_col, head_col)
+		_add_tri_oriented(st, ring3[j], ring3[j2], ring2[j2], dirs[j], dirs[j2], dirs[j2], head_col, head_col, head_col)
+	for j in range(1, segs - 1):
+		_add_tri_oriented(st, ring3[0], ring3[j], ring3[j + 1], Vector3.UP, Vector3.UP, Vector3.UP, head_col, head_col, head_col)
 	var mesh: ArrayMesh = st.commit()
 	return mesh
 
@@ -1485,10 +1467,6 @@ func _setup_field(first: bool) -> void:
 		nail_material.vertex_color_use_as_albedo = true
 		nail_material.roughness = 0.5
 		nail_material.metallic = 0.0
-		if nail_from_model:
-			var nt: Texture2D = _load_tex("nail_albedo.jpg")
-			if nt != null:
-				nail_material.albedo_texture = nt
 	if nails_root != null:
 		nails_root.queue_free()
 	nails_root = Node3D.new()
@@ -1834,7 +1812,7 @@ func _spawn_machine(kind: int = 0) -> void:
 			_add_cyl(body, 0.12, 0.2, Vector3(-0.3, 0.12, 0.25), _mat(Color(0.1, 0.1, 0.1), 0.9))
 			_add_cyl(body, 0.12, 0.2, Vector3(0.3, 0.12, 0.25), _mat(Color(0.1, 0.1, 0.1), 0.9))
 		node.position = Vector3(-2.4 + 1.6 * float(n % 4), 0.0, 8.2 + 1.5 * float(n / 4))
-	machines.append({"node": node, "arm": body, "drums": drums, "rotors": rotors, "hammer": extra["hammer"], "skel": extra["skel"], "bones": extra["bones"], "pose": extra["pose"], "phase": 0.0, "side": 0, "kind": kind, "target": Vector3.ZERO, "has": false, "t": 0.0, "retarget": randf() * 0.5})
+	machines.append({"node": node, "arm": body, "drums": drums, "rotors": rotors, "hammer": extra["hammer"], "skel": extra["skel"], "bones": extra["bones"], "pose": extra["pose"], "phase": 0.0, "side": 0, "sphase": 0, "kind": kind, "target": Vector3.ZERO, "has": false, "t": 0.0, "retarget": randf() * 0.5})
 
 func _collect_meshes(n: Node, out: Array) -> void:
 	var mi := n as MeshInstance3D
@@ -1902,17 +1880,6 @@ func _find_mesh_instance(n: Node) -> MeshInstance3D:
 	return null
 
 func _load_nail_mesh() -> ArrayMesh:
-	if ResourceLoader.exists(NAIL_PATH):
-		var res: Resource = load(NAIL_PATH)
-		if res is PackedScene:
-			var inst: Node = (res as PackedScene).instantiate()
-			var mi: MeshInstance3D = _find_mesh_instance(inst)
-			if mi != null and mi.mesh is ArrayMesh:
-				var m: ArrayMesh = mi.mesh
-				inst.free()
-				nail_from_model = true
-				return m
-			inst.free()
 	return _make_nail_mesh()
 
 func _find_skeleton(n: Node) -> Skeleton3D:
@@ -2100,25 +2067,12 @@ func _update_aiko(m: Dictionary, node: Node3D, arm: Node3D, delta: float) -> voi
 		m["sleeping"] = is_night
 		m["has"] = false
 		m["t"] = 0.0
+		m["sphase"] = 1 if is_night else 8
 	if bool(m["sleeping"]):
-		var to2: Vector3 = AIKO_BENCH_POS - node.position
-		to2.y = 0.0
-		var d2: float = to2.length()
-		if d2 > 0.25:
-			var step2: float = minf(d2, move_speed * delta)
-			var prev2: Vector3 = node.position
-			node.position += to2 / d2 * step2
-			if _house_blocked(node.position.x, node.position.z):
-				node.position = prev2
-			node.rotation.y = atan2(to2.x, to2.z)
-			node.position.y = _ground_height(node.position.x, node.position.z)
-			_assistant_anim(m, delta, 0, 0.0, move_speed)
-		else:
-			node.position.x = AIKO_BENCH_POS.x
-			node.position.z = AIKO_BENCH_POS.z
-			node.position.y = AIKO_SEAT_Y
-			node.rotation.y = 0.0
-			_assistant_anim(m, delta, 3, 0.0, 0.0)
+		_aiko_sleep_routine(m, node, delta, move_speed)
+		return
+	if int(m.get("sphase", 0)) >= 8:
+		_aiko_wake_routine(m, node, delta, move_speed)
 		return
 	node.position.y = _ground_height(node.position.x, node.position.z)
 	if not bool(m["has"]):
@@ -2155,6 +2109,96 @@ func _update_aiko(m: Dictionary, node: Node3D, arm: Node3D, delta: float) -> voi
 			if int(res["n"]) > 0 and tick_cooldown <= 0.0:
 				tick_cooldown = 0.2
 				_play("weak", -14.0, randf_range(1.0, 1.3))
+
+# Mueve node en linea recta hacia target. Devuelve true al llegar.
+# Se usa solo en tramos que ya sabemos libres de paredes (confirmados a mano).
+func _aiko_walk_to(node: Node3D, target: Vector3, move_speed: float, delta: float) -> bool:
+	var to: Vector3 = target - node.position
+	to.y = 0.0
+	var d: float = to.length()
+	if d < 0.35:
+		return true
+	var step: float = minf(d, move_speed * delta)
+	node.position += to / d * step
+	node.rotation.y = atan2(to.x, to.z)
+	node.position.y = _ground_height(node.position.x, node.position.z)
+	return false
+
+# Camino de ida hacia el banco: primero sale a un anillo que rodea toda la
+# casa sin tocarla, gira por ese anillo hasta quedar alineado con la
+# escalera del porche, y recien ahi entra en linea recta (ese tramo ya esta
+# comprobado que no cruza ninguna pared).
+func _aiko_sleep_routine(m: Dictionary, node: Node3D, delta: float, move_speed: float) -> void:
+	var phase: int = int(m.get("sphase", 1))
+	var south_angle: float = atan2(AIKO_WP1.x, AIKO_WP1.z)
+	match phase:
+		1:
+			var ang: float = atan2(node.position.x, node.position.z)
+			var circle_pt := Vector3(sin(ang) * AIKO_SAFE_R, 0.0, cos(ang) * AIKO_SAFE_R)
+			if _aiko_walk_to(node, circle_pt, move_speed, delta):
+				m["sphase"] = 2
+			_assistant_anim(m, delta, 0, 0.0, move_speed)
+		2:
+			var cur_ang: float = atan2(node.position.x, node.position.z)
+			var diff: float = wrapf(south_angle - cur_ang, -PI, PI)
+			var max_step: float = move_speed * delta / AIKO_SAFE_R
+			var step_ang: float = clampf(diff, -max_step, max_step)
+			var new_ang: float = cur_ang + step_ang
+			node.position = Vector3(sin(new_ang) * AIKO_SAFE_R, 0.0, cos(new_ang) * AIKO_SAFE_R)
+			node.position.y = _ground_height(node.position.x, node.position.z)
+			node.rotation.y = atan2(AIKO_WP1.x - node.position.x, AIKO_WP1.z - node.position.z)
+			_assistant_anim(m, delta, 0, 0.0, move_speed)
+			if absf(diff) < 0.03:
+				m["sphase"] = 3
+		3:
+			if _aiko_walk_to(node, AIKO_WP1, move_speed, delta):
+				m["sphase"] = 4
+			_assistant_anim(m, delta, 0, 0.0, move_speed)
+		4:
+			if _aiko_walk_to(node, AIKO_WP2, move_speed, delta):
+				m["sphase"] = 5
+			_assistant_anim(m, delta, 0, 0.0, move_speed)
+		5:
+			if _aiko_walk_to(node, AIKO_WP3, move_speed, delta):
+				m["sphase"] = 6
+			_assistant_anim(m, delta, 0, 0.0, move_speed)
+		6:
+			if _aiko_walk_to(node, AIKO_BENCH_APPROACH, move_speed, delta):
+				m["sphase"] = 7
+			else:
+				_assistant_anim(m, delta, 0, 0.0, move_speed)
+		_:
+			node.position.x = AIKO_BENCH_POS.x
+			node.position.z = AIKO_BENCH_POS.z
+			node.position.y = AIKO_SEAT_Y
+			node.rotation.y = 0.0
+			_assistant_anim(m, delta, 3, 0.0, 0.0)
+
+# Camino de vuelta: deshace los mismos tramos conocidos (banco -> puerta ->
+# escalera -> campo abierto) y recien ahi vuelve al comportamiento de dia,
+# que ya elige objetivos cercanos y no necesita rodear la casa.
+func _aiko_wake_routine(m: Dictionary, node: Node3D, delta: float, move_speed: float) -> void:
+	var phase: int = int(m.get("sphase", 8))
+	match phase:
+		8:
+			if _aiko_walk_to(node, AIKO_BENCH_APPROACH, move_speed, delta):
+				m["sphase"] = 85
+			_assistant_anim(m, delta, 0, 0.0, move_speed)
+		85:
+			if _aiko_walk_to(node, AIKO_WP3, move_speed, delta):
+				m["sphase"] = 9
+			_assistant_anim(m, delta, 0, 0.0, move_speed)
+		9:
+			if _aiko_walk_to(node, AIKO_WP2, move_speed, delta):
+				m["sphase"] = 10
+			_assistant_anim(m, delta, 0, 0.0, move_speed)
+		10:
+			if _aiko_walk_to(node, AIKO_WP1, move_speed, delta):
+				m["sphase"] = 0
+				m["has"] = false
+			_assistant_anim(m, delta, 0, 0.0, move_speed)
+		_:
+			m["sphase"] = 0
 
 func _drone_fire(m: Dictionary, node: Node3D, tgt: Vector3, r: float) -> void:
 	m["side"] = 1 - int(m["side"])
