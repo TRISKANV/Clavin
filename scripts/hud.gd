@@ -14,6 +14,7 @@ signal toggle_auto
 signal toggle_battery
 signal toggle_diag
 signal cycle_ui
+signal plant_pressed
 
 const HIT_R: float = 95.0
 const JOY_R_DIAM: float = 190.0
@@ -31,6 +32,7 @@ var objective_label: Label
 var objective_bar: ProgressBar
 var hint_label: Label
 var diag_label: Label
+var plant_btn: Button
 var flash_label: Label
 var shop_btn: Button
 var joy_base: Panel
@@ -176,6 +178,13 @@ func _build_status() -> void:
 	diag_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	diag_label.visible = false
 	ui.add_child(diag_label)
+
+	plant_btn = _button("🌱 PLANTAR", 32)
+	plant_btn.add_theme_color_override("font_color", Color(0.6, 1.0, 0.6))
+	_place(plant_btn, Control.PRESET_CENTER_TOP, -140, 138, 140, 186)
+	plant_btn.pressed.connect(func(): plant_pressed.emit())
+	plant_btn.visible = false
+	ui.add_child(plant_btn)
 
 	hint_label = _label("", 28, Color(1.0, 1.0, 1.0))
 	_place(hint_label, Control.PRESET_CENTER_BOTTOM, -520, -250, 520, -190)
@@ -381,6 +390,9 @@ func set_joystick(active: bool, origin: Vector2, pos: Vector2) -> void:
 func set_hit_pressed(down: bool) -> void:
 	_hit_down = down
 
+func set_plant_visible(on: bool) -> void:
+	plant_btn.visible = on
+
 func set_touch_visible(on: bool) -> void:
 	joy_base.visible = on
 	joy_stick.visible = on
@@ -391,6 +403,8 @@ func set_touch_visible(on: bool) -> void:
 	objective_label.visible = on
 	objective_bar.visible = on
 	hint_label.visible = on
+	if not on:
+		plant_btn.visible = false
 
 func set_status(credits_text: String, rate_text: String, field_text: String, field_pct: float, boost_text: String, combo_text: String, event_text: String) -> void:
 	credits_label.text = credits_text

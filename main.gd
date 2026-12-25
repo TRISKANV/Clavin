@@ -45,9 +45,12 @@ const DECO_OFFSETS: Array = [Vector3(3.4, 0.0, 3.3), Vector3(-2.0, 0.0, 4.2), Ve
 const NAIL_FREE_R2: float = 110.25
 const NAIL_PITCH: float = 0.17
 const NAIL_DENSITY: float = 1.0 / (NAIL_PITCH * NAIL_PITCH)
+const LOT_READY_FRAC: float = 0.03
+const SEED_BASE_COST: int = 600
+const SEED_GROWTH: float = 1.55
 const ASSISTANT_COST: Array = [15000, 60000, 250000, 1000000, 4000000, 16000000]
-const GROUND_SHADER: String = "shader_type spatial;\nuniform sampler2D grass_tex : source_color, filter_linear_mipmap, repeat_enable;\nuniform sampler2D grass_n : hint_normal, filter_linear_mipmap, repeat_enable;\nuniform sampler2D sand_tex : source_color, filter_linear_mipmap, repeat_enable;\nuniform sampler2D sand_n : hint_normal, filter_linear_mipmap, repeat_enable;\nuniform sampler2D mask_tex : filter_linear, repeat_disable;\nuniform float extent = 46.0;\nuniform float tile = 0.3333;\nvarying vec3 wpos;\nvoid vertex() {\n\twpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;\n}\nvoid fragment() {\n\tvec2 p = wpos.xz * tile;\n\tvec3 col = texture(grass_tex, p).rgb;\n\tvec3 nrm = texture(grass_n, p).rgb;\n\tvec2 uv = (wpos.xz + vec2(extent)) / (2.0 * extent);\n\tfloat m = 0.0;\n\tif (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) {\n\t\tm = texture(mask_tex, uv).r;\n\t}\n\tif (m > 0.01) {\n\t\tvec3 sd = texture(sand_tex, p * 1.3).rgb;\n\t\tvec3 sn = texture(sand_n, p * 1.3).rgb;\n\t\tcol = mix(col, sd, m);\n\t\tnrm = mix(nrm, sn, m);\n\t}\n\tALBEDO = col;\n\tNORMAL_MAP = nrm;\n\tROUGHNESS = 1.0;\n}\n"
-const OBJ_TEXT: Array = ["Clavá 10 clavos", "Mejorá tu martillo en la TIENDA", "Clavá 100 clavos", "Comprá una aplanadora", "Descubrí un clavo raro", "Limpiá la mitad del campo", "Derrotá al Clavo Colosal", "Comprá un imán de clavos", "Limpiá un campo entero", "Renacé por primera vez"]
+const GROUND_SHADER: String = "shader_type spatial;\nuniform sampler2D grass_tex : source_color, filter_linear_mipmap, repeat_enable;\nuniform sampler2D grass_n : hint_normal, filter_linear_mipmap, repeat_enable;\nuniform sampler2D sand_tex : source_color, filter_linear_mipmap, repeat_enable;\nuniform sampler2D sand_n : hint_normal, filter_linear_mipmap, repeat_enable;\nuniform sampler2D mask_tex : filter_linear, repeat_disable;\nuniform float extent = 46.0;\nuniform float tile = 0.3333;\nvarying vec3 wpos;\nvoid vertex() {\n\twpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;\n}\nvoid fragment() {\n\tvec2 p = wpos.xz * tile;\n\tvec3 g = texture(grass_tex, p).rgb;\n\tvec3 nrm = texture(grass_n, p).rgb;\n\tvec2 uv = (wpos.xz + vec2(extent)) / (2.0 * extent);\n\tfloat m = 0.0;\n\tif (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) {\n\t\tm = texture(mask_tex, uv).r;\n\t}\n\tvec3 col = g;\n\tif (m > 0.01) {\n\t\tvec3 sd = texture(sand_tex, p * 1.3).rgb;\n\t\tvec3 sn = texture(sand_n, p * 1.3).rgb;\n\t\tvec3 planted = g * vec3(0.65, 1.35, 0.7);\n\t\tfloat dirt_w = clamp(m * 2.0, 0.0, 1.0) - clamp((m - 0.5) * 2.0, 0.0, 1.0);\n\t\tfloat plant_w = clamp((m - 0.5) * 2.0, 0.0, 1.0);\n\t\tcol = mix(col, sd, dirt_w);\n\t\tcol = mix(col, planted, plant_w);\n\t\tnrm = mix(nrm, sn, dirt_w);\n\t}\n\tALBEDO = col;\n\tNORMAL_MAP = nrm;\n\tROUGHNESS = 1.0;\n}\n"
+const OBJ_TEXT: Array = ["Clavá 10 clavos", "Mejorá tu martillo en la TIENDA", "Clavá 100 clavos", "Comprá una aplanadora", "Descubrí un clavo raro", "Limpiá la mitad del campo", "Derrotá al Clavo Colosal", "Comprá un imán de clavos", "Plantá tu primera semilla", "Renacé por primera vez"]
 const OBJ_REWARD: Array = [25, 60, 150, 300, 500, 2500, 8000, 6000, 20000, 0]
 const UI_SCALES: Array = [1.0, 1.25]
 const UI_NAMES: Array = ["normal", "grande"]
@@ -85,7 +88,7 @@ const DECO_NAMES: Array = ["Farol", "Macetas", "Banco", "Bandera", "Huerta"]
 const HEAD_COLORS: Array = [Color(0.5, 0.5, 0.55), Color(0.6, 0.4, 0.2), Color(0.72, 0.74, 0.8), Color(0.9, 0.55, 0.25), Color(0.4, 0.8, 1.0), Color(0.7, 0.4, 1.0), Color(1.0, 0.85, 0.3)]
 const SENS_VALUES: Array = [0.14, 0.22, 0.34]
 const SENS_NAMES: Array = ["baja", "media", "alta"]
-const ACH_NAMES: Array = ["Primeros 100 clavos", "1.000 clavos", "10.000 clavos", "100.000 clavos", "Primer clavo raro", "Vitrina completa", "5 máquinas", "20 máquinas", "Herramienta máxima", "Campo limpio", "Derrotar al Clavo Colosal", "Combo x50", "Primera estrella"]
+const ACH_NAMES: Array = ["Primeros 100 clavos", "1.000 clavos", "10.000 clavos", "100.000 clavos", "Primer clavo raro", "Vitrina completa", "5 máquinas", "20 máquinas", "Herramienta máxima", "Primera siembra", "Derrotar al Clavo Colosal", "Combo x50", "Primera estrella"]
 const ACH_REWARD: Array = [100, 1000, 15000, 250000, 200, 5000, 1500, 50000, 500000, 3000, 8000, 5000, 20000]
 
 var state: State = State.MENU
@@ -148,6 +151,7 @@ var nbases: Array = []
 var chunk_ctr: PackedVector2Array = PackedVector2Array()
 var sink_idx: PackedInt32Array = PackedInt32Array()
 var sink_t: PackedFloat32Array = PackedFloat32Array()
+var lot_ready_announced: bool = false
 var aim_timer: float = 0.0
 var aim_has_nails: bool = false
 var hint_on: bool = false
@@ -246,6 +250,7 @@ func _ready() -> void:
 	hud.toggle_battery.connect(_on_toggle_battery)
 	hud.toggle_diag.connect(_on_toggle_diag)
 	hud.cycle_ui.connect(_on_cycle_ui)
+	hud.plant_pressed.connect(_on_plant_pressed)
 	_apply_hammer_skin()
 	for i in int(data["machines"]):
 		_spawn_machine(0)
@@ -1355,28 +1360,36 @@ func _make_nail_mesh() -> ArrayMesh:
 
 func _setup_field(first: bool) -> void:
 	var level: int = int(data["field_level"])
-	var inner_r: float = sqrt(NAIL_FREE_R2)
+	var inner_r: float = _lot_inner_radius(level)
 	var target_n: int = mini(42000 + 9000 * level, 95000)
 	field_radius = sqrt(inner_r * inner_r + float(target_n) * NAIL_PITCH * NAIL_PITCH / PI)
 	sink_idx = PackedInt32Array()
 	sink_t = PackedFloat32Array()
+	lot_ready_announced = false
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(data["field_seed"])
 
 	# Grilla de clavos pegados unos a otros (como Billion Nails), en vez de
 	# esparcirlos al azar: recorremos filas y columnas separadas por
 	# NAIL_PITCH, con una pequeña variación para que no se vea robótico,
-	# y nos quedamos con los puntos dentro del anillo del campo.
+	# y nos quedamos con los puntos dentro del anillo de ESTE lote
+	# (de inner_r a field_radius): la tierra de adentro ya es tuya y no
+	# vuelve a tener clavos.
+	# Generamos por anillos concéntricos (no por un cuadrado que cubra todo
+	# el campo acumulado): así el costo de cada lote nuevo queda limitado al
+	# tamaño de ESE lote, sin importar cuántos lotes lleves plantados.
 	var pts: Array = []
-	var half: int = int(ceil(field_radius / NAIL_PITCH)) + 1
-	for gz in range(-half, half + 1):
-		var row_off: float = (float(gz % 2) * 0.5) * NAIL_PITCH
-		for gx in range(-half, half + 1):
-			var px: float = float(gx) * NAIL_PITCH + row_off + rng.randf_range(-0.3, 0.3) * NAIL_PITCH
-			var pz: float = float(gz) * NAIL_PITCH + rng.randf_range(-0.3, 0.3) * NAIL_PITCH
-			var r0: float = sqrt(px * px + pz * pz)
-			if r0 >= inner_r and r0 <= field_radius:
-				pts.append(Vector2(px, pz))
+	var rr: float = inner_r + NAIL_PITCH * 0.5
+	while rr <= field_radius:
+		var ring_off: float = rng.randf() * TAU
+		var count_on_ring: int = maxi(3, int(round(TAU * rr / NAIL_PITCH)))
+		for k in count_on_ring:
+			var ang: float = ring_off + TAU * float(k) / float(count_on_ring)
+			var jr: float = rr + rng.randf_range(-0.3, 0.3) * NAIL_PITCH
+			var px: float = sin(ang) * jr + rng.randf_range(-0.25, 0.25) * NAIL_PITCH
+			var pz: float = cos(ang) * jr + rng.randf_range(-0.25, 0.25) * NAIL_PITCH
+			pts.append(Vector2(px, pz))
+		rr += NAIL_PITCH
 	var n: int = pts.size()
 	field_n = n
 	npos = PackedVector2Array()
@@ -1402,10 +1415,26 @@ func _setup_field(first: bool) -> void:
 	var chunk_centers := PackedVector2Array()
 	var extent: float = field_radius + 6.0
 	var cell_size: float = extent * 2.0 / float(MM_N)
+	if first:
+		var restored: bool = false
+		var mz: String = str(data.get("mask_z", ""))
+		if mz != "":
+			var raw: PackedByteArray = Marshalls.base64_to_raw(mz)
+			var dec: PackedByteArray = raw.decompress(MASK_RES * MASK_RES, FileAccess.COMPRESSION_DEFLATE)
+			if dec.size() == MASK_RES * MASK_RES:
+				mask_img = Image.create_from_data(MASK_RES, MASK_RES, false, Image.FORMAT_R8, dec)
+				restored = true
+		if not restored:
+			mask_img.fill(Color(0.0, 0.0, 0.0))
+	elif extent > mask_extent:
+		_regrow_mask(mask_extent, extent)
+	else:
+		mask_img.fill(Color(0.0, 0.0, 0.0))
+	mask_tex = ImageTexture.create_from_image(mask_img)
+	ground_mat.set_shader_parameter("mask_tex", mask_tex)
 	mask_extent = extent
 	ground_mat.set_shader_parameter("extent", extent)
-	mask_img.fill(Color(0.0, 0.0, 0.0))
-	mask_dirty = true
+	mask_dirty = false
 
 	for i in n:
 		var pos: Vector2 = pts[i]
@@ -1508,6 +1537,38 @@ func _setup_field(first: bool) -> void:
 	for m in machines:
 		m["has"] = false
 
+func _lot_inner_radius(level: int) -> float:
+	var inner: float = sqrt(NAIL_FREE_R2)
+	for lv in level:
+		var n: int = mini(42000 + 9000 * lv, 95000)
+		inner = sqrt(inner * inner + float(n) * NAIL_PITCH * NAIL_PITCH / PI)
+	return inner
+
+func _regrow_mask(old_extent: float, new_extent: float) -> void:
+	var scale: float = old_extent / new_extent
+	var new_size: int = clampi(int(round(float(MASK_RES) * scale)), 1, MASK_RES)
+	var scaled: Image = mask_img.duplicate() as Image
+	scaled.resize(new_size, new_size, Image.INTERPOLATE_BILINEAR)
+	var fresh := Image.create(MASK_RES, MASK_RES, false, Image.FORMAT_R8)
+	fresh.fill(Color(0.0, 0.0, 0.0))
+	var off: int = int((MASK_RES - new_size) / 2)
+	fresh.blit_rect(scaled, Rect2i(0, 0, new_size, new_size), Vector2i(off, off))
+	mask_img = fresh
+
+func _mark_planted_ring(inner: float, outer: float) -> void:
+	var e2: float = mask_extent * 2.0
+	var center_px: float = mask_extent / e2 * float(MASK_RES)
+	var inner_px: float = inner / e2 * float(MASK_RES)
+	var outer_px: float = outer / e2 * float(MASK_RES)
+	for py in MASK_RES:
+		var dy: float = float(py) + 0.5 - center_px
+		for px in MASK_RES:
+			var dx: float = float(px) + 0.5 - center_px
+			var d: float = sqrt(dx * dx + dy * dy)
+			if d >= inner_px - 1.0 and d <= outer_px + 1.0:
+				mask_img.set_pixel(px, py, Color(1.0, 1.0, 1.0))
+	mask_dirty = true
+
 func _hide_nail(i: int) -> void:
 	if alive[i] == 1:
 		alive_count -= 1
@@ -1555,7 +1616,7 @@ func _mark_cleared(x: float, z: float, r: float) -> void:
 		var x0: int = maxi(0, int(floor(cx - hw)))
 		var x1: int = mini(MASK_RES - 1, int(ceil(cx + hw)))
 		if x1 >= x0:
-			mask_img.fill_rect(Rect2i(x0, py, x1 - x0 + 1, 1), Color(1.0, 1.0, 1.0))
+			mask_img.fill_rect(Rect2i(x0, py, x1 - x0 + 1, 1), Color(0.5, 0.5, 0.5))
 	mask_dirty = true
 
 func _update_mask(delta: float) -> void:
@@ -1645,19 +1706,39 @@ func _check_progress() -> void:
 			_build_deco(i)
 			hud.flash_text("¡Decoración nueva: %s!" % str(DECO_NAMES[i]), Color(1.0, 0.9, 0.5), 44)
 			_play("milestone", -4.0, 1.0)
-	if alive_count <= int(float(field_n) * 0.03):
-		_new_field()
+	if alive_count <= int(float(field_n) * LOT_READY_FRAC) and not lot_ready_announced:
+		lot_ready_announced = true
+		if int(data["seeds"]) >= 1:
+			hud.flash_text("¡Lote casi listo! Volvé a plantar tu semilla", Color(0.6, 1.0, 0.6), 42)
+		else:
+			hud.flash_text("¡Lote casi listo! Comprá una semilla en la tienda", Color(0.6, 1.0, 0.6), 42)
 
-func _new_field() -> void:
-	data["field_level"] = int(data["field_level"]) + 1
+func _can_plant() -> bool:
+	return int(data["seeds"]) >= 1 and alive_count <= int(float(field_n) * LOT_READY_FRAC)
+
+func _do_plant() -> void:
+	if not _can_plant():
+		return
+	var mult: float = _credit_mult()
+	for i in field_n:
+		if alive[i] == 1:
+			var val: int = maxi(1, int(round(float(NAIL_VALUE[ntype[i]]) * mult)))
+			data["credits"] = int(data["credits"]) + val
+			data["total_cleared"] = int(data["total_cleared"]) + 1
+			_hide_nail(i)
+	var level: int = int(data["field_level"])
+	_mark_planted_ring(_lot_inner_radius(level), field_radius)
+	data["seeds"] = int(data["seeds"]) - 1
 	data["fields_cleared"] = int(data["fields_cleared"]) + 1
+	data["field_level"] = level + 1
 	data["field_seed"] = (randi() % 2000000000) + 1
-	data["alive"] = PackedByteArray()
 	data["colossus_hp"] = -2
-	_setup_field(false)
+	data["alive"] = PackedByteArray()
+	_check_progress()
 	_spawn_colossus()
+	_setup_field(false)
 	_update_minimap_cells()
-	hud.flash_text("¡Campo limpio! Llegó un campo más grande", Color(0.6, 1.0, 0.6), 44)
+	hud.flash_text("¡Plantaste la semilla! Se abrió tierra nueva más allá", Color(0.6, 1.0, 0.6), 44)
 	_play("milestone", 0.0, 1.0)
 	_save()
 
@@ -2802,6 +2883,9 @@ func _update_objective() -> void:
 
 # ---------------------------------------------------------------- tienda
 
+func _seed_cost(level: int) -> int:
+	return int(float(SEED_BASE_COST) * pow(SEED_GROWTH, float(level)))
+
 func _machine_cost(n: int) -> int:
 	return int(220.0 * pow(1.75, float(n)))
 
@@ -2868,9 +2952,16 @@ func _shop_items() -> Array:
 		items.append({"id": "magnet", "text": "Imán de clavos Nv%d (radio %.1f m) - %s créditos" % [mag + 1, float(MAGNET_R[mag + 1]), _fmt(float(c5))], "enabled": credits >= c5})
 	else:
 		items.append({"id": "none", "text": "Imán al máximo", "enabled": false})
+	var seeds_now: int = int(data["seeds"])
+	if seeds_now < 1:
+		var sc: int = _seed_cost(int(data["field_level"]))
+		items.append({"id": "seed", "text": "Semilla para el lote %d - %s créditos" % [int(data["field_level"]) + 1, _fmt(float(sc))], "enabled": credits >= sc})
+	else:
+		items.append({"id": "none", "text": "Ya tenés una semilla lista: andá a plantarla", "enabled": false})
+
 	var need: int = 2 + int(data["stars"])
 	var lvl: int = int(data["field_level"])
-	var rtext: String = "Renacer: +25%% créditos para siempre (limpiá %d campos, llevás %d)" % [need, lvl]
+	var rtext: String = "Renacer: +25%% créditos para siempre (plantaste %d lotes, llevás %d)" % [need, lvl]
 	if rebirth_confirm:
 		rtext = "¿SEGURO? Reinicia créditos, herramientas y máquinas. Tocá de nuevo para renacer"
 	items.append({"id": "rebirth", "text": rtext, "enabled": lvl >= need})
@@ -2885,7 +2976,7 @@ func _shop_info() -> String:
 		s += "Aiko (asistente): Nv%d\n" % al
 	else:
 		s += "Aiko (asistente): sin contratar\n"
-	s += "Clavos clavados: %d   Campos limpios: %d   Combo máx: %d   Colosales: %d\nTiempo jugado: %s\n\n" % [int(data["total_cleared"]), int(data["fields_cleared"]), int(data["best_combo"]), int(data["colossus_kills"]), _fmt_time(float(data["play_time"]))]
+	s += "Clavos clavados: %d   Lotes plantados: %d   Combo máx: %d   Colosales: %d\nTiempo jugado: %s\n\n" % [int(data["total_cleared"]), int(data["fields_cleared"]), int(data["best_combo"]), int(data["colossus_kills"]), _fmt_time(float(data["play_time"]))]
 	s += "Vitrina de clavos (cada raro suma +10%%):\n"
 	for t in 5:
 		var mark: String = "[ ]"
@@ -2997,6 +3088,13 @@ func _on_shop_buy(id: String) -> void:
 					data["credits"] = credits - c5
 					data["magnet"] = lvl4 + 1
 					bought = true
+		"seed":
+			if int(data["seeds"]) < 1:
+				var sc2: int = _seed_cost(int(data["field_level"]))
+				if credits >= sc2:
+					data["credits"] = credits - sc2
+					data["seeds"] = int(data["seeds"]) + 1
+					bought = true
 		"rebirth":
 			var need: int = 2 + int(data["stars"])
 			if int(data["field_level"]) >= need:
@@ -3024,6 +3122,7 @@ func _rebirth() -> void:
 		nd.queue_free()
 	machines.clear()
 	data["stars"] = int(data["stars"]) + 1
+	data["seeds"] = 0
 	data["credits"] = 0
 	data["tool"] = 0
 	data["arm"] = 0
@@ -3045,6 +3144,12 @@ func _rebirth() -> void:
 	hud.flash_text("¡Renaciste! Estrellas: %d (+%d%% créditos)" % [int(data["stars"]), int(data["stars"]) * 25], Color(1.0, 0.9, 0.4), 46)
 	_play("milestone", 0.0, 0.9)
 	_vibrate(250)
+
+func _on_plant_pressed() -> void:
+	if state != State.PLAYING:
+		return
+	_do_plant()
+	_refresh_status()
 
 func _on_toggle_sound() -> void:
 	data["sound"] = not bool(data["sound"])
@@ -3105,7 +3210,7 @@ func _refresh_status() -> void:
 	if rate >= 0.5:
 		rate_text = "+%s/s" % _fmt(rate)
 	var pct: float = 100.0 * (1.0 - float(alive_count) / maxf(1.0, float(field_n)))
-	var field_text: String = "Campo %d: %d%%" % [int(data["field_level"]) + 1, int(pct)]
+	var field_text: String = "Lote %d: %d%%" % [int(data["field_level"]) + 1, int(pct)]
 	var boost_text: String = ""
 	if _boost() > 1.0:
 		boost_text = "Raros +%d%%" % int(round((_boost() - 1.0) * 100.0))
@@ -3117,6 +3222,7 @@ func _refresh_status() -> void:
 	var combo_text: String = ""
 	if combo >= 3:
 		combo_text = "Combo x%d (+%d%%)" % [combo, mini(combo, 50) * 2]
+	hud.set_plant_visible(state == State.PLAYING and _can_plant())
 	var ev: String = str(sky_ctl.hour_text())
 	if float(sky_ctl.rain) > 0.3:
 		ev += "  Lluvia"
@@ -3143,6 +3249,7 @@ func _save() -> void:
 	data["yaw"] = yaw
 	data["mrate"] = mrate_s
 	data["last_time"] = int(Time.get_unix_time_from_system())
+	data["mask_z"] = Marshalls.raw_to_base64(mask_img.get_data().compress(FileAccess.COMPRESSION_DEFLATE))
 	SaveData.save_data(data)
 
 func _notification(what: int) -> void:

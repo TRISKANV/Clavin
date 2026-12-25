@@ -18,6 +18,8 @@ static func defaults() -> Dictionary:
 		"alive": PackedByteArray(),
 		"alive_z": "",
 		"gfx_mode": 3,
+		"seeds": 0,
+		"mask_z": "",
 		"drones": 0,
 		"assistant": 0,
 		"obj": 0,
