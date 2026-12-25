@@ -19,6 +19,7 @@ static func defaults() -> Dictionary:
 		"alive_z": "",
 		"gfx_mode": 3,
 		"seeds": 0,
+		"sown": false,
 		"mask_z": "",
 		"drones": 0,
 		"assistant": 0,

@@ -390,6 +390,9 @@ func set_joystick(active: bool, origin: Vector2, pos: Vector2) -> void:
 func set_hit_pressed(down: bool) -> void:
 	_hit_down = down
 
+func set_plant_label(text: String) -> void:
+	plant_btn.text = text
+
 func set_plant_visible(on: bool) -> void:
 	plant_btn.visible = on
 

@@ -49,7 +49,7 @@ const LOT_READY_FRAC: float = 0.03
 const SEED_BASE_COST: int = 600
 const SEED_GROWTH: float = 1.55
 const ASSISTANT_COST: Array = [15000, 60000, 250000, 1000000, 4000000, 16000000]
-const GROUND_SHADER: String = "shader_type spatial;\nuniform sampler2D grass_tex : source_color, filter_linear_mipmap, repeat_enable;\nuniform sampler2D grass_n : hint_normal, filter_linear_mipmap, repeat_enable;\nuniform sampler2D sand_tex : source_color, filter_linear_mipmap, repeat_enable;\nuniform sampler2D sand_n : hint_normal, filter_linear_mipmap, repeat_enable;\nuniform sampler2D mask_tex : filter_linear, repeat_disable;\nuniform float extent = 46.0;\nuniform float tile = 0.3333;\nvarying vec3 wpos;\nvoid vertex() {\n\twpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;\n}\nvoid fragment() {\n\tvec2 p = wpos.xz * tile;\n\tvec3 g = texture(grass_tex, p).rgb;\n\tvec3 nrm = texture(grass_n, p).rgb;\n\tvec2 uv = (wpos.xz + vec2(extent)) / (2.0 * extent);\n\tfloat m = 0.0;\n\tif (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) {\n\t\tm = texture(mask_tex, uv).r;\n\t}\n\tvec3 col = g;\n\tif (m > 0.01) {\n\t\tvec3 sd = texture(sand_tex, p * 1.3).rgb;\n\t\tvec3 sn = texture(sand_n, p * 1.3).rgb;\n\t\tvec3 planted = g * vec3(0.65, 1.35, 0.7);\n\t\tfloat dirt_w = clamp(m * 2.0, 0.0, 1.0) - clamp((m - 0.5) * 2.0, 0.0, 1.0);\n\t\tfloat plant_w = clamp((m - 0.5) * 2.0, 0.0, 1.0);\n\t\tcol = mix(col, sd, dirt_w);\n\t\tcol = mix(col, planted, plant_w);\n\t\tnrm = mix(nrm, sn, dirt_w);\n\t}\n\tALBEDO = col;\n\tNORMAL_MAP = nrm;\n\tROUGHNESS = 1.0;\n}\n"
+const GROUND_SHADER: String = "shader_type spatial;\nuniform sampler2D grass_tex : source_color, filter_linear_mipmap, repeat_enable;\nuniform sampler2D grass_n : hint_normal, filter_linear_mipmap, repeat_enable;\nuniform sampler2D sand_tex : source_color, filter_linear_mipmap, repeat_enable;\nuniform sampler2D sand_n : hint_normal, filter_linear_mipmap, repeat_enable;\nuniform sampler2D mask_tex : filter_linear, repeat_disable;\nuniform float extent = 46.0;\nuniform float tile = 0.3333;\nvarying vec3 wpos;\nvoid vertex() {\n\twpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;\n}\nvoid fragment() {\n\tvec2 p = wpos.xz * tile;\n\tvec3 g = texture(grass_tex, p).rgb;\n\tvec3 nrm = texture(grass_n, p).rgb;\n\tvec2 uv = (wpos.xz + vec2(extent)) / (2.0 * extent);\n\tfloat m = 0.0;\n\tif (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) {\n\t\tm = texture(mask_tex, uv).r;\n\t}\n\tvec3 col = g;\n\tif (m > 0.01) {\n\t\tvec3 sd = texture(sand_tex, p * 1.3).rgb;\n\t\tvec3 sn = texture(sand_n, p * 1.3).rgb;\n\t\tvec3 sown = sd * vec3(0.55, 0.62, 0.42);\n\t\tvec3 planted = g * vec3(0.65, 1.35, 0.7);\n\t\tfloat dirt_w = clamp(m * 3.0, 0.0, 1.0) - clamp((m - 0.33) * 3.0, 0.0, 1.0);\n\t\tfloat sown_w = clamp((m - 0.33) * 3.0, 0.0, 1.0) - clamp((m - 0.66) * 3.0, 0.0, 1.0);\n\t\tfloat plant_w = clamp((m - 0.66) * 3.0, 0.0, 1.0);\n\t\tcol = mix(col, sd, dirt_w);\n\t\tcol = mix(col, sown, sown_w);\n\t\tcol = mix(col, planted, plant_w);\n\t\tnrm = mix(nrm, sn, dirt_w + sown_w);\n\t}\n\tALBEDO = col;\n\tNORMAL_MAP = nrm;\n\tROUGHNESS = 1.0;\n}\n"
 const OBJ_TEXT: Array = ["Clavá 10 clavos", "Mejorá tu martillo en la TIENDA", "Clavá 100 clavos", "Comprá una aplanadora", "Descubrí un clavo raro", "Limpiá la mitad del campo", "Derrotá al Clavo Colosal", "Comprá un imán de clavos", "Plantá tu primera semilla", "Renacé por primera vez"]
 const OBJ_REWARD: Array = [25, 60, 150, 300, 500, 2500, 8000, 6000, 20000, 0]
 const UI_SCALES: Array = [1.0, 1.25]
@@ -1555,7 +1555,7 @@ func _regrow_mask(old_extent: float, new_extent: float) -> void:
 	fresh.blit_rect(scaled, Rect2i(0, 0, new_size, new_size), Vector2i(off, off))
 	mask_img = fresh
 
-func _mark_planted_ring(inner: float, outer: float) -> void:
+func _mark_ring_value(inner: float, outer: float, value: float) -> void:
 	var e2: float = mask_extent * 2.0
 	var center_px: float = mask_extent / e2 * float(MASK_RES)
 	var inner_px: float = inner / e2 * float(MASK_RES)
@@ -1566,7 +1566,7 @@ func _mark_planted_ring(inner: float, outer: float) -> void:
 			var dx: float = float(px) + 0.5 - center_px
 			var d: float = sqrt(dx * dx + dy * dy)
 			if d >= inner_px - 1.0 and d <= outer_px + 1.0:
-				mask_img.set_pixel(px, py, Color(1.0, 1.0, 1.0))
+				mask_img.set_pixel(px, py, Color(value, value, value))
 	mask_dirty = true
 
 func _hide_nail(i: int) -> void:
@@ -1616,7 +1616,7 @@ func _mark_cleared(x: float, z: float, r: float) -> void:
 		var x0: int = maxi(0, int(floor(cx - hw)))
 		var x1: int = mini(MASK_RES - 1, int(ceil(cx + hw)))
 		if x1 >= x0:
-			mask_img.fill_rect(Rect2i(x0, py, x1 - x0 + 1, 1), Color(0.5, 0.5, 0.5))
+			mask_img.fill_rect(Rect2i(x0, py, x1 - x0 + 1, 1), Color(0.333, 0.333, 0.333))
 	mask_dirty = true
 
 func _update_mask(delta: float) -> void:
@@ -1709,15 +1709,15 @@ func _check_progress() -> void:
 	if alive_count <= int(float(field_n) * LOT_READY_FRAC) and not lot_ready_announced:
 		lot_ready_announced = true
 		if int(data["seeds"]) >= 1:
-			hud.flash_text("¡Lote casi listo! Volvé a plantar tu semilla", Color(0.6, 1.0, 0.6), 42)
+			hud.flash_text("¡Lote casi listo! Sembrá tu semilla", Color(0.6, 1.0, 0.6), 42)
 		else:
 			hud.flash_text("¡Lote casi listo! Comprá una semilla en la tienda", Color(0.6, 1.0, 0.6), 42)
 
-func _can_plant() -> bool:
-	return int(data["seeds"]) >= 1 and alive_count <= int(float(field_n) * LOT_READY_FRAC)
+func _can_sow() -> bool:
+	return int(data["seeds"]) >= 1 and alive_count <= int(float(field_n) * LOT_READY_FRAC) and not bool(data["sown"])
 
-func _do_plant() -> void:
-	if not _can_plant():
+func _do_sow() -> void:
+	if not _can_sow():
 		return
 	var mult: float = _credit_mult()
 	for i in field_n:
@@ -1727,18 +1727,32 @@ func _do_plant() -> void:
 			data["total_cleared"] = int(data["total_cleared"]) + 1
 			_hide_nail(i)
 	var level: int = int(data["field_level"])
-	_mark_planted_ring(_lot_inner_radius(level), field_radius)
+	_mark_ring_value(_lot_inner_radius(level), field_radius, 0.66)
 	data["seeds"] = int(data["seeds"]) - 1
+	data["sown"] = true
+	_check_progress()
+	hud.flash_text("¡Sembraste! Ahora regá para que crezca", Color(0.7, 0.9, 1.0), 42)
+	_play("milestone", -2.0, 1.2)
+	_save()
+
+func _can_water() -> bool:
+	return bool(data["sown"])
+
+func _do_water() -> void:
+	if not _can_water():
+		return
+	var level: int = int(data["field_level"])
+	_mark_ring_value(_lot_inner_radius(level), field_radius, 1.0)
+	data["sown"] = false
 	data["fields_cleared"] = int(data["fields_cleared"]) + 1
 	data["field_level"] = level + 1
 	data["field_seed"] = (randi() % 2000000000) + 1
 	data["colossus_hp"] = -2
 	data["alive"] = PackedByteArray()
-	_check_progress()
 	_spawn_colossus()
 	_setup_field(false)
 	_update_minimap_cells()
-	hud.flash_text("¡Plantaste la semilla! Se abrió tierra nueva más allá", Color(0.6, 1.0, 0.6), 44)
+	hud.flash_text("¡Tu granja creció! Se abrió tierra nueva más allá", Color(0.6, 1.0, 0.6), 44)
 	_play("milestone", 0.0, 1.0)
 	_save()
 
@@ -2957,7 +2971,7 @@ func _shop_items() -> Array:
 		var sc: int = _seed_cost(int(data["field_level"]))
 		items.append({"id": "seed", "text": "Semilla para el lote %d - %s créditos" % [int(data["field_level"]) + 1, _fmt(float(sc))], "enabled": credits >= sc})
 	else:
-		items.append({"id": "none", "text": "Ya tenés una semilla lista: andá a plantarla", "enabled": false})
+		items.append({"id": "none", "text": "Ya tenés una semilla lista: andá a sembrarla", "enabled": false})
 
 	var need: int = 2 + int(data["stars"])
 	var lvl: int = int(data["field_level"])
@@ -3123,6 +3137,7 @@ func _rebirth() -> void:
 	machines.clear()
 	data["stars"] = int(data["stars"]) + 1
 	data["seeds"] = 0
+	data["sown"] = false
 	data["credits"] = 0
 	data["tool"] = 0
 	data["arm"] = 0
@@ -3148,7 +3163,10 @@ func _rebirth() -> void:
 func _on_plant_pressed() -> void:
 	if state != State.PLAYING:
 		return
-	_do_plant()
+	if _can_water():
+		_do_water()
+	elif _can_sow():
+		_do_sow()
 	_refresh_status()
 
 func _on_toggle_sound() -> void:
@@ -3222,7 +3240,14 @@ func _refresh_status() -> void:
 	var combo_text: String = ""
 	if combo >= 3:
 		combo_text = "Combo x%d (+%d%%)" % [combo, mini(combo, 50) * 2]
-	hud.set_plant_visible(state == State.PLAYING and _can_plant())
+	if _can_water():
+		hud.set_plant_label("💧 REGAR")
+		hud.set_plant_visible(state == State.PLAYING)
+	elif _can_sow():
+		hud.set_plant_label("🌱 SEMBRAR")
+		hud.set_plant_visible(state == State.PLAYING)
+	else:
+		hud.set_plant_visible(false)
 	var ev: String = str(sky_ctl.hour_text())
 	if float(sky_ctl.rain) > 0.3:
 		ev += "  Lluvia"
