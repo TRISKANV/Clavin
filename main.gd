@@ -35,6 +35,7 @@ const SHIRT_UNLOCK_LEVEL: int = 2
 const AIKO_SWEATER_SURFACE: int = 5
 const AIKO_BENCH_POS: Vector3 = Vector3(-5.36, 0.0, 2.8)
 const AIKO_SEAT_Y: float = 0.94
+const AIKO_HIP_H: float = 0.92
 const NIGHT_SLEEP_THRESHOLD: float = 0.6
 const AIKO_SAFE_R: float = 14.0
 const AIKO_WP1: Vector3 = Vector3(-2.5, 0.0, 6.0)
@@ -1751,8 +1752,8 @@ func _do_water() -> void:
 	data["field_seed"] = (randi() % 2000000000) + 1
 	data["colossus_hp"] = -2
 	data["alive"] = PackedByteArray()
-	_spawn_colossus()
 	_setup_field(false)
+	_spawn_colossus()
 	_update_minimap_cells()
 	hud.flash_text("¡Tu granja creció! Se abrió tierra nueva más allá", Color(0.6, 1.0, 0.6), 44)
 	_play("milestone", 0.0, 1.0)
@@ -2267,7 +2268,7 @@ func _aiko_sleep_routine(m: Dictionary, node: Node3D, delta: float, move_speed: 
 		_:
 			node.position.x = AIKO_BENCH_POS.x
 			node.position.z = AIKO_BENCH_POS.z
-			node.position.y = AIKO_SEAT_Y
+			node.position.y = AIKO_SEAT_Y - AIKO_HIP_H
 			node.rotation.y = 0.0
 			_assistant_anim(m, delta, 3, 0.0, 0.0)
 
