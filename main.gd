@@ -240,6 +240,8 @@ func _ready() -> void:
 	hud.start_pressed.connect(_on_start)
 	hud.shop_pressed.connect(_on_shop_open)
 	hud.shop_closed.connect(_on_shop_close)
+	hud.settings_pressed.connect(_on_settings_open)
+	hud.settings_closed.connect(_on_settings_close)
 	hud.shop_buy.connect(_on_shop_buy)
 	hud.toggle_sound.connect(_on_toggle_sound)
 	hud.toggle_vibrate.connect(_on_toggle_vibrate)
@@ -3024,6 +3026,18 @@ func _on_shop_open() -> void:
 
 func _on_shop_close() -> void:
 	hud.close_shop()
+	state = State.PLAYING
+	_save()
+
+func _on_settings_open() -> void:
+	if state != State.PLAYING:
+		return
+	state = State.SHOP
+	_reset_touch()
+	hud.open_settings()
+
+func _on_settings_close() -> void:
+	hud.close_settings()
 	state = State.PLAYING
 	_save()
 

@@ -15,6 +15,8 @@ signal toggle_battery
 signal toggle_diag
 signal cycle_ui
 signal plant_pressed
+signal settings_pressed
+signal settings_closed
 
 const HIT_R: float = 95.0
 const JOY_R_DIAM: float = 190.0
@@ -45,6 +47,11 @@ var menu_info: Label
 var shop: Control
 var shop_list: VBoxContainer
 var shop_info: Label
+var settings: Control
+var gear_btn: Button
+var cat_btns: Array = []
+var cat_pages: Array = []
+var cur_cat: int = 0
 var btn_sound: Button
 var btn_vibrate: Button
 var btn_music: Button
@@ -86,6 +93,7 @@ func _ready() -> void:
 	_build_touch()
 	_build_menu()
 	_build_shop()
+	_build_settings()
 
 func _place(c: Control, preset: Control.LayoutPreset, l: float, t: float, r: float, b: float) -> void:
 	c.set_anchors_preset(preset)
@@ -196,6 +204,11 @@ func _build_status() -> void:
 	shop_btn.pressed.connect(func(): shop_pressed.emit())
 	ui.add_child(shop_btn)
 
+	gear_btn = _button("⚙", 30)
+	_place(gear_btn, Control.PRESET_TOP_RIGHT, -266, 16, -220, 80)
+	gear_btn.pressed.connect(func(): settings_pressed.emit())
+	ui.add_child(gear_btn)
+
 	crosshair = ColorRect.new()
 	crosshair.color = Color(1, 1, 1, 0.8)
 	crosshair.size = Vector2(6, 6)
@@ -285,12 +298,182 @@ func _build_menu() -> void:
 	vb.add_child(play)
 	add_child(menu)
 
-func _setting_button(text: String, parent: Control, sig: Signal) -> Button:
-	var b := _button(text, 26)
-	b.custom_minimum_size = Vector2(0, 56)
-	b.pressed.connect(func(): sig.emit())
-	parent.add_child(b)
-	return b
+func _box_style(selected: bool) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(1, 1, 1) if selected else Color(0, 0, 0)
+	sb.border_color = Color(1, 1, 1)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(2)
+	sb.content_margin_left = 14
+	sb.content_margin_right = 14
+	sb.content_margin_top = 8
+	sb.content_margin_bottom = 8
+	return sb
+
+func _style_box_button(b: Button, selected: bool) -> void:
+	var fc: Color = Color(0, 0, 0) if selected else Color(1, 1, 1)
+	b.add_theme_stylebox_override("normal", _box_style(selected))
+	b.add_theme_stylebox_override("hover", _box_style(selected))
+	b.add_theme_stylebox_override("pressed", _box_style(true))
+	b.add_theme_stylebox_override("focus", _box_style(selected))
+	b.add_theme_color_override("font_color", fc)
+	b.add_theme_color_override("font_hover_color", fc)
+	b.add_theme_color_override("font_pressed_color", Color(0, 0, 0))
+	b.add_theme_color_override("font_focus_color", fc)
+
+func _setting_row(parent: Control, label_text: String, control: Control) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 16)
+	var lab := _label(label_text, 24)
+	lab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lab.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(lab)
+	row.add_child(control)
+	parent.add_child(row)
+
+func _section_header(parent: Control, text: String) -> void:
+	var l := _label("-- %s --" % text, 26, Color(1, 1, 1))
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	parent.add_child(l)
+	var sep := HSeparator.new()
+	sep.add_theme_color_override("separator", Color(1, 1, 1, 0.4))
+	parent.add_child(sep)
+
+func _select_category(i: int) -> void:
+	cur_cat = i
+	for k in cat_btns.size():
+		_style_box_button(cat_btns[k], k == i)
+		cat_pages[k].visible = k == i
+
+func _build_settings() -> void:
+	settings = Control.new()
+	_place(settings, Control.PRESET_FULL_RECT, 0, 0, 0, 0)
+	settings.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var bg := ColorRect.new()
+	bg.color = Color(0, 0, 0, 0.92)
+	_place(bg, Control.PRESET_FULL_RECT, 0, 0, 0, 0)
+	bg.mouse_filter = Control.MOUSE_FILTER_STOP
+	settings.add_child(bg)
+
+	var root := HBoxContainer.new()
+	_place(root, Control.PRESET_FULL_RECT, 50, 40, -50, -40)
+	root.add_theme_constant_override("separation", 30)
+	settings.add_child(root)
+
+	var side := VBoxContainer.new()
+	side.custom_minimum_size = Vector2(240, 0)
+	side.add_theme_constant_override("separation", 10)
+	root.add_child(side)
+	var side_title := _label("-- AJUSTES --", 32, Color(1, 1, 1))
+	side.add_child(side_title)
+	var spacer := Control.new()
+	spacer.custom_minimum_size = Vector2(0, 10)
+	side.add_child(spacer)
+
+	var cats: Array = ["GENERAL", "CONTROLES", "GRÁFICOS", "SONIDO"]
+	for i in cats.size():
+		var b := _button(str(cats[i]), 24)
+		b.custom_minimum_size = Vector2(0, 56)
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		var idx: int = i
+		b.pressed.connect(func(): _select_category(idx))
+		side.add_child(b)
+		cat_btns.append(b)
+
+	var back_spacer := Control.new()
+	back_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	side.add_child(back_spacer)
+	var back := _button("VOLVER", 26)
+	back.custom_minimum_size = Vector2(0, 60)
+	back.pressed.connect(func(): settings_closed.emit())
+	_style_box_button(back, false)
+	side.add_child(back)
+
+	var content := Control.new()
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root.add_child(content)
+
+	# -- GENERAL --
+	var pg0 := VBoxContainer.new()
+	_place(pg0, Control.PRESET_FULL_RECT, 0, 0, 0, 0)
+	pg0.add_theme_constant_override("separation", 18)
+	content.add_child(pg0)
+	_section_header(pg0, "JUEGO")
+	btn_auto = _button("NO", 22)
+	btn_auto.custom_minimum_size = Vector2(90, 48)
+	btn_auto.pressed.connect(func(): toggle_auto.emit())
+	_setting_row(pg0, "Golpe automático", btn_auto)
+	btn_battery = _button("NO", 22)
+	btn_battery.custom_minimum_size = Vector2(90, 48)
+	btn_battery.pressed.connect(func(): toggle_battery.emit())
+	_setting_row(pg0, "Ahorro de batería", btn_battery)
+	btn_diag = _button("NO", 22)
+	btn_diag.custom_minimum_size = Vector2(90, 48)
+	btn_diag.pressed.connect(func(): toggle_diag.emit())
+	_setting_row(pg0, "Diagnóstico en pantalla", btn_diag)
+	btn_ui = _button("normal", 22)
+	btn_ui.custom_minimum_size = Vector2(170, 48)
+	btn_ui.pressed.connect(func(): cycle_ui.emit())
+	_setting_row(pg0, "Tamaño de interfaz", btn_ui)
+	cat_pages.append(pg0)
+
+	# -- CONTROLES --
+	var pg1 := VBoxContainer.new()
+	_place(pg1, Control.PRESET_FULL_RECT, 0, 0, 0, 0)
+	pg1.add_theme_constant_override("separation", 18)
+	content.add_child(pg1)
+	_section_header(pg1, "CÁMARA")
+	btn_sens = _button("media", 22)
+	btn_sens.custom_minimum_size = Vector2(170, 48)
+	btn_sens.pressed.connect(func(): cycle_sens.emit())
+	_setting_row(pg1, "Sensibilidad", btn_sens)
+	cat_pages.append(pg1)
+
+	# -- GRAFICOS --
+	var pg2 := VBoxContainer.new()
+	_place(pg2, Control.PRESET_FULL_RECT, 0, 0, 0, 0)
+	pg2.add_theme_constant_override("separation", 18)
+	content.add_child(pg2)
+	_section_header(pg2, "CALIDAD")
+	btn_quality = _button("automáticos", 22)
+	btn_quality.custom_minimum_size = Vector2(220, 48)
+	btn_quality.pressed.connect(func(): toggle_quality.emit())
+	_setting_row(pg2, "Gráficos", btn_quality)
+	cat_pages.append(pg2)
+
+	# -- SONIDO --
+	var pg3 := VBoxContainer.new()
+	_place(pg3, Control.PRESET_FULL_RECT, 0, 0, 0, 0)
+	pg3.add_theme_constant_override("separation", 18)
+	content.add_child(pg3)
+	_section_header(pg3, "AUDIO")
+	btn_sound = _button("SI", 22)
+	btn_sound.custom_minimum_size = Vector2(90, 48)
+	btn_sound.pressed.connect(func(): toggle_sound.emit())
+	_setting_row(pg3, "Sonido", btn_sound)
+	btn_vibrate = _button("SI", 22)
+	btn_vibrate.custom_minimum_size = Vector2(90, 48)
+	btn_vibrate.pressed.connect(func(): toggle_vibrate.emit())
+	_setting_row(pg3, "Vibración", btn_vibrate)
+	btn_music = _button("SI", 22)
+	btn_music.custom_minimum_size = Vector2(90, 48)
+	btn_music.pressed.connect(func(): toggle_music.emit())
+	_setting_row(pg3, "Música", btn_music)
+	cat_pages.append(pg3)
+
+	for b2 in [btn_auto, btn_battery, btn_diag, btn_ui, btn_sens, btn_quality, btn_sound, btn_vibrate, btn_music]:
+		_style_box_button(b2, false)
+
+	add_child(settings)
+	settings.visible = false
+	_select_category(0)
+
+func open_settings() -> void:
+	settings.visible = true
+	set_touch_visible(false)
+
+func close_settings() -> void:
+	settings.visible = false
 
 func _build_shop() -> void:
 	shop = Control.new()
@@ -316,18 +499,6 @@ func _build_shop() -> void:
 	shop_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	shop_info.custom_minimum_size = Vector2(300, 0)
 	vb.add_child(shop_info)
-	var cfg := _label("AJUSTES", 40, Color(0.8, 0.9, 1.0))
-	cfg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	vb.add_child(cfg)
-	btn_auto = _setting_button("Golpe automático: NO", vb, toggle_auto)
-	btn_sound = _setting_button("Sonido: SI", vb, toggle_sound)
-	btn_vibrate = _setting_button("Vibración: SI", vb, toggle_vibrate)
-	btn_music = _setting_button("Música: SI", vb, toggle_music)
-	btn_sens = _setting_button("Sensibilidad de cámara: media", vb, cycle_sens)
-	btn_quality = _setting_button("Gráficos: automáticos", vb, toggle_quality)
-	btn_battery = _setting_button("Ahorro de batería: NO", vb, toggle_battery)
-	btn_ui = _setting_button("Tamaño de interfaz: normal", vb, cycle_ui)
-	btn_diag = _setting_button("Diagnóstico en pantalla: NO", vb, toggle_diag)
 	var close := _button("CERRAR", 34)
 	close.custom_minimum_size = Vector2(0, 68)
 	close.pressed.connect(func(): shop_closed.emit())
@@ -402,6 +573,7 @@ func set_touch_visible(on: bool) -> void:
 	hit_btn.visible = on
 	crosshair.visible = on
 	shop_btn.visible = on
+	gear_btn.visible = on
 	mm.visible = on
 	objective_label.visible = on
 	objective_bar.visible = on
