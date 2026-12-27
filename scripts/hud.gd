@@ -470,7 +470,6 @@ func _build_settings() -> void:
 
 func open_settings() -> void:
 	settings.visible = true
-	set_touch_visible(false)
 
 func close_settings() -> void:
 	settings.visible = false
@@ -479,7 +478,11 @@ func _build_shop() -> void:
 	shop = Control.new()
 	_place(shop, Control.PRESET_FULL_RECT, 0, 0, 0, 0)
 	shop.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	shop.add_child(_overlay_bg())
+	var shop_bg := ColorRect.new()
+	shop_bg.color = Color(0, 0, 0, 0.92)
+	_place(shop_bg, Control.PRESET_FULL_RECT, 0, 0, 0, 0)
+	shop_bg.mouse_filter = Control.MOUSE_FILTER_STOP
+	shop.add_child(shop_bg)
 	var sc := ScrollContainer.new()
 	_place(sc, Control.PRESET_FULL_RECT, 40, 20, -40, -20)
 	shop.add_child(sc)
@@ -487,21 +490,25 @@ func _build_shop() -> void:
 	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vb.add_theme_constant_override("separation", 12)
 	sc.add_child(vb)
-	var title := _label("TIENDA", 54, Color(1.0, 0.85, 0.3))
+	var title := _label("-- TIENDA --", 50, Color(1, 1, 1))
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vb.add_child(title)
+	var title_sep := HSeparator.new()
+	title_sep.add_theme_color_override("separator", Color(1, 1, 1, 0.4))
+	vb.add_child(title_sep)
 	shop_list = VBoxContainer.new()
 	shop_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	shop_list.add_theme_constant_override("separation", 10)
 	vb.add_child(shop_list)
-	shop_info = _label("", 24)
+	shop_info = _label("", 24, Color(1, 1, 1))
 	shop_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	shop_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	shop_info.custom_minimum_size = Vector2(300, 0)
 	vb.add_child(shop_info)
-	var close := _button("CERRAR", 34)
+	var close := _button("VOLVER", 34)
 	close.custom_minimum_size = Vector2(0, 68)
 	close.pressed.connect(func(): shop_closed.emit())
+	_style_box_button(close, false)
 	vb.add_child(close)
 	add_child(shop)
 	shop.visible = false
@@ -677,6 +684,12 @@ func refresh_shop(items: Array, info: String) -> void:
 		b.custom_minimum_size = Vector2(0, 64)
 		b.disabled = not bool(it["enabled"])
 		b.pressed.connect(func(): shop_buy.emit(item_id))
+		_style_box_button(b, false)
+		if not bool(it["enabled"]):
+			b.add_theme_color_override("font_disabled_color", Color(1, 1, 1, 0.35))
+			var dis := _box_style(false)
+			dis.border_color = Color(1, 1, 1, 0.35)
+			b.add_theme_stylebox_override("disabled", dis)
 		shop_list.add_child(b)
 
 func close_shop() -> void:
