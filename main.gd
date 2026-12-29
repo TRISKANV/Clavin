@@ -49,6 +49,11 @@ const NAIL_DENSITY: float = 1.0 / (NAIL_PITCH * NAIL_PITCH)
 const LOT_READY_FRAC: float = 0.03
 const SEED_BASE_COST: int = 600
 const SEED_GROWTH: float = 1.55
+const GRASS_GROW_DELAY: float = 25.0
+const GRASS_DENSITY: float = 1.1
+const GRASS_TUFT1_PATH: String = "res://assets/grass_tuft1.glb"
+const GRASS_TUFT2_PATH: String = "res://assets/grass_tuft2.glb"
+const GRASS_BLADE_SHADER: String = "shader_type spatial;\nrender_mode cull_disabled;\n\nuniform vec3 color : source_color;\nuniform vec3 color2 : source_color;\nuniform sampler2D noise;\nuniform float noiseScale = 20.0;\n\nvarying vec3 worldPos;\n\nvoid vertex() {\n	worldPos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;\n}\n\nvoid fragment() {\n	vec3 noiseLevel = texture(noise, worldPos.xz / noiseScale).rgb;\n	ALBEDO = mix(color, color2, 1.0- UV.y) * mix(color, color2, noiseLevel.r);\n	if (!FRONT_FACING) {\n		NORMAL = -NORMAL;\n	}\n}"
 const ASSISTANT_COST: Array = [15000, 60000, 250000, 1000000, 4000000, 16000000]
 const GROUND_SHADER: String = "shader_type spatial;\nuniform sampler2D grass_tex : source_color, filter_linear_mipmap, repeat_enable;\nuniform sampler2D grass_n : hint_normal, filter_linear_mipmap, repeat_enable;\nuniform sampler2D sand_tex : source_color, filter_linear_mipmap, repeat_enable;\nuniform sampler2D sand_n : hint_normal, filter_linear_mipmap, repeat_enable;\nuniform sampler2D mask_tex : filter_linear, repeat_disable;\nuniform float extent = 46.0;\nuniform float tile = 0.3333;\nvarying vec3 wpos;\nvoid vertex() {\n\twpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;\n}\nvoid fragment() {\n\tvec2 p = wpos.xz * tile;\n\tvec3 g = texture(grass_tex, p).rgb;\n\tvec3 nrm = texture(grass_n, p).rgb;\n\tvec2 uv = (wpos.xz + vec2(extent)) / (2.0 * extent);\n\tfloat m = 0.0;\n\tif (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) {\n\t\tm = texture(mask_tex, uv).r;\n\t}\n\tvec3 col = g;\n\tif (m > 0.01) {\n\t\tvec3 sd = texture(sand_tex, p * 1.3).rgb;\n\t\tvec3 sn = texture(sand_n, p * 1.3).rgb;\n\t\tvec3 sown = sd * vec3(0.55, 0.62, 0.42);\n\t\tvec3 planted = g * vec3(0.65, 1.35, 0.7);\n\t\tfloat dirt_w = clamp(m * 3.0, 0.0, 1.0) - clamp((m - 0.33) * 3.0, 0.0, 1.0);\n\t\tfloat sown_w = clamp((m - 0.33) * 3.0, 0.0, 1.0) - clamp((m - 0.66) * 3.0, 0.0, 1.0);\n\t\tfloat plant_w = clamp((m - 0.66) * 3.0, 0.0, 1.0);\n\t\tcol = mix(col, sd, dirt_w);\n\t\tcol = mix(col, sown, sown_w);\n\t\tcol = mix(col, planted, plant_w);\n\t\tnrm = mix(nrm, sn, dirt_w + sown_w);\n\t}\n\tALBEDO = col;\n\tNORMAL_MAP = nrm;\n\tROUGHNESS = 1.0;\n}\n"
 const OBJ_TEXT: Array = ["Clavá 10 clavos", "Mejorá tu martillo en la TIENDA", "Clavá 100 clavos", "Comprá una aplanadora", "Descubrí un clavo raro", "Limpiá la mitad del campo", "Derrotá al Clavo Colosal", "Comprá un imán de clavos", "Plantá tu primera semilla", "Renacé por primera vez"]
@@ -153,6 +158,9 @@ var chunk_ctr: PackedVector2Array = PackedVector2Array()
 var sink_idx: PackedInt32Array = PackedInt32Array()
 var sink_t: PackedFloat32Array = PackedFloat32Array()
 var lot_ready_announced: bool = false
+var grass_pending: Array = []
+var grass_tuft_mesh: Array = []
+var grass_blade_mat: ShaderMaterial
 var aim_timer: float = 0.0
 var aim_has_nails: bool = false
 var hint_on: bool = false
@@ -234,7 +242,10 @@ func _ready() -> void:
 	_build_player()
 	_build_fx()
 	nail_mesh = _load_nail_mesh()
+	_build_grass_blades()
 	_setup_field(true)
+	for lv in int(data["field_level"]):
+		_spawn_grass_patch(_lot_inner_radius(lv), _lot_inner_radius(lv + 1), lv * 7919 + 1)
 	_spawn_colossus()
 	hud = HudScript.new()
 	add_child(hud)
@@ -1572,6 +1583,118 @@ func _mark_ring_value(inner: float, outer: float, value: float) -> void:
 				mask_img.set_pixel(px, py, Color(value, value, value))
 	mask_dirty = true
 
+func _load_mesh_glb(path: String) -> ArrayMesh:
+	if not ResourceLoader.exists(path):
+		return null
+	var res: Resource = load(path)
+	if not (res is PackedScene):
+		return null
+	var inst: Node = (res as PackedScene).instantiate()
+	var mi: MeshInstance3D = _find_mesh_instance(inst)
+	var mesh: ArrayMesh = null
+	if mi != null and mi.mesh is ArrayMesh:
+		mesh = mi.mesh
+	inst.free()
+	return mesh
+
+func _make_fallback_blade_mesh() -> ArrayMesh:
+	var hw: float = 0.022
+	var hw_top: float = 0.006
+	var h: float = 0.3
+	var lean: float = 0.05
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var quads: Array = [
+		[Vector3(-hw, 0.0, 0.0), Vector3(hw, 0.0, 0.0), Vector3(hw_top + lean, h, 0.0), Vector3(-hw_top + lean, h, 0.0)],
+		[Vector3(0.0, 0.0, -hw), Vector3(0.0, 0.0, hw), Vector3(lean, h, hw_top), Vector3(lean, h, -hw_top)],
+	]
+	for q in quads:
+		var n: Vector3 = (q[1] - q[0]).cross(q[2] - q[0]).normalized()
+		st.set_uv(Vector2(0.0, 0.0))
+		st.set_normal(n)
+		st.add_vertex(q[0])
+		st.set_uv(Vector2(1.0, 0.0))
+		st.set_normal(n)
+		st.add_vertex(q[1])
+		st.set_uv(Vector2(1.0, 1.0))
+		st.set_normal(n)
+		st.add_vertex(q[2])
+		st.set_uv(Vector2(0.0, 0.0))
+		st.set_normal(n)
+		st.add_vertex(q[0])
+		st.set_uv(Vector2(1.0, 1.0))
+		st.set_normal(n)
+		st.add_vertex(q[2])
+		st.set_uv(Vector2(0.0, 1.0))
+		st.set_normal(n)
+		st.add_vertex(q[3])
+	var mesh: ArrayMesh = st.commit()
+	return mesh
+
+func _make_noise_tex(size: int, seed_v: int) -> ImageTexture:
+	var img := Image.create(size, size, false, Image.FORMAT_R8)
+	var noise := FastNoiseLite.new()
+	noise.seed = seed_v
+	noise.frequency = 0.05
+	for y in size:
+		for x in size:
+			var v: float = noise.get_noise_2d(float(x), float(y)) * 0.5 + 0.5
+			img.set_pixel(x, y, Color(v, v, v))
+	return ImageTexture.create_from_image(img)
+
+func _build_grass_blades() -> void:
+	grass_tuft_mesh = []
+	var m1: ArrayMesh = _load_mesh_glb(GRASS_TUFT1_PATH)
+	var m2: ArrayMesh = _load_mesh_glb(GRASS_TUFT2_PATH)
+	if m1 != null:
+		grass_tuft_mesh.append(m1)
+	if m2 != null:
+		grass_tuft_mesh.append(m2)
+	if grass_tuft_mesh.is_empty():
+		grass_tuft_mesh.append(_make_fallback_blade_mesh())
+	var sh := Shader.new()
+	sh.code = GRASS_BLADE_SHADER
+	grass_blade_mat = ShaderMaterial.new()
+	grass_blade_mat.shader = sh
+	grass_blade_mat.set_shader_parameter("color", Color(0.12, 0.35, 0.1))
+	grass_blade_mat.set_shader_parameter("color2", Color(0.55, 0.75, 0.25))
+	grass_blade_mat.set_shader_parameter("noise", _make_noise_tex(128, 71))
+	grass_blade_mat.set_shader_parameter("noiseScale", 20.0)
+
+func _spawn_grass_patch(inner: float, outer: float, seed_v: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_v
+	var area: float = PI * (outer * outer - inner * inner)
+	var total: int = clampi(int(area * GRASS_DENSITY), 20, 4000)
+	var per_mesh: Array = []
+	for k in grass_tuft_mesh.size():
+		per_mesh.append([])
+	for i in total:
+		var a: float = rng.randf() * TAU
+		var r: float = sqrt(lerpf(inner * inner, outer * outer, rng.randf()))
+		var sc: float = rng.randf_range(0.8, 1.3)
+		var b := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc, sc))
+		var t := Transform3D(b, Vector3(cos(a) * r, 0.0, sin(a) * r))
+		var mk: int = rng.randi() % grass_tuft_mesh.size()
+		per_mesh[mk].append(t)
+	for k in grass_tuft_mesh.size():
+		var xforms: Array = per_mesh[k]
+		if xforms.is_empty():
+			continue
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = grass_tuft_mesh[k]
+		mm.instance_count = xforms.size()
+		for i in xforms.size():
+			mm.set_instance_transform(i, xforms[i])
+		var mi := MultiMeshInstance3D.new()
+		mi.multimesh = mm
+		mi.material_override = grass_blade_mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visibility_range_end = 70.0
+		add_child(mi)
+		nature_extra.append(mi)
+
 func _hide_nail(i: int) -> void:
 	if alive[i] == 1:
 		alive_count -= 1
@@ -1586,6 +1709,16 @@ func _hide_nail(i: int) -> void:
 func _hide_nail_instant(i: int) -> void:
 	var mm: MultiMesh = chunk_mms[nail_chunk[i]]
 	mm.set_instance_transform(nail_local[i], Transform3D(Basis.from_scale(Vector3.ZERO), Vector3.ZERO))
+
+func _update_grass_pending() -> void:
+	var k: int = 0
+	while k < grass_pending.size():
+		var gp: Dictionary = grass_pending[k]
+		if t_global >= float(gp["at"]):
+			_spawn_grass_patch(float(gp["inner"]), float(gp["outer"]), int(gp["seed"]))
+			grass_pending.remove_at(k)
+		else:
+			k += 1
 
 func _update_sinks(delta: float) -> void:
 	var k: int = 0
@@ -1746,6 +1879,7 @@ func _do_water() -> void:
 		return
 	var level: int = int(data["field_level"])
 	_mark_ring_value(_lot_inner_radius(level), field_radius, 1.0)
+	grass_pending.append({"inner": _lot_inner_radius(level), "outer": field_radius, "seed": int(data["field_seed"]) ^ 555, "at": t_global + GRASS_GROW_DELAY})
 	data["sown"] = false
 	data["fields_cleared"] = int(data["fields_cleared"]) + 1
 	data["field_level"] = level + 1
@@ -2269,7 +2403,7 @@ func _aiko_sleep_routine(m: Dictionary, node: Node3D, delta: float, move_speed: 
 			node.position.x = AIKO_BENCH_POS.x
 			node.position.z = AIKO_BENCH_POS.z
 			node.position.y = AIKO_SEAT_Y - AIKO_HIP_H
-			node.rotation.y = 0.0
+			node.rotation.y = PI
 			_assistant_anim(m, delta, 3, 0.0, 0.0)
 
 # Camino de vuelta: deshace los mismos tramos conocidos (banco -> puerta ->
@@ -2568,6 +2702,7 @@ func _process(delta: float) -> void:
 	_auto_quality(delta)
 	_update_sinks(delta)
 	_update_shots(delta)
+	_update_grass_pending()
 	_update_mask(delta)
 	_update_diag(delta)
 	_update_machines(delta)
