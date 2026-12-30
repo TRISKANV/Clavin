@@ -569,6 +569,7 @@ func _build_house() -> void:
 							mt.emission_enabled = true
 							mt.emission = Color(1.0, 0.8, 0.4)
 							mt.emission_energy_multiplier = 2.0
+				_add_house_occluder(meshes)
 				if glass_mat == null:
 					glass_mat = _mat(Color(0.6, 0.8, 1.0), 0.2)
 					glass_mat.emission_enabled = true
@@ -580,6 +581,38 @@ func _build_house() -> void:
 				add_child(porch_light)
 				return
 	_build_house_simple()
+
+# Le avisamos al motor que el cuerpo solido de la casa (paredes del body
+# principal) tapa todo lo que queda detras: asi deja de dibujar el campo
+# y el pasto que estan del otro lado mientras no se puedan ver. Es una
+# caja conservadora (bastante mas chica que el edificio entero) para no
+# arriesgarnos a tapar algo que si deberia verse por una ventana o el
+# porche abierto.
+func _add_house_occluder(meshes: Array) -> void:
+	var solid: Array = []
+	for mo in meshes:
+		var mi: MeshInstance3D = mo
+		for k in mi.mesh.get_surface_count():
+			var mt: StandardMaterial3D = mi.get_active_material(k) as StandardMaterial3D
+			if mt != null and mt.resource_name.contains("body_pbr"):
+				solid.append(mi)
+				break
+	if solid.is_empty():
+		return
+	var box_aabb: AABB = (solid[0] as MeshInstance3D).global_transform * (solid[0] as MeshInstance3D).get_aabb()
+	for k in range(1, solid.size()):
+		var mi2: MeshInstance3D = solid[k]
+		box_aabb = box_aabb.merge(mi2.global_transform * mi2.get_aabb())
+	var margin: Vector3 = box_aabb.size * 0.2
+	box_aabb = box_aabb.grow_individual(-margin.x, -margin.y * 0.5, -margin.z, -margin.x, -margin.y * 0.5, -margin.z)
+	if box_aabb.size.x <= 0.3 or box_aabb.size.y <= 0.3 or box_aabb.size.z <= 0.3:
+		return
+	var occ := OccluderInstance3D.new()
+	var box := BoxOccluder3D.new()
+	box.size = box_aabb.size
+	occ.occluder = box
+	occ.position = box_aabb.position + box_aabb.size * 0.5
+	add_child(occ)
 
 func _build_house_simple() -> void:
 	var house := Node3D.new()
